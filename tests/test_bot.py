@@ -2,6 +2,9 @@ import unittest
 
 from revx_bot.backtest import backtest
 from revx_bot.paper import PaperAccount
+import datetime as dt
+
+from revx_bot.rotation import backtest_rotation, decide, momentum, stats
 from revx_bot.scan import analyse, report
 from revx_bot.stocks import action, parse_chart, regime
 from revx_bot.strategy import signal
@@ -85,13 +88,45 @@ class Tests(unittest.TestCase):
         self.assertEqual((down["above_long"], down["signal"]), (False, "sell"))
         rows = [dict(up, symbol="UP", name="Up Co", sector="Tech", uptrend=True),
                 dict(down, symbol="DN", name="Down Co", sector="Tech", uptrend=False)]
-        text = report(rows, [], 5, holdings=["DN", "ZZ"])
-        top = text.split("### New uptrends")[0]
-        self.assertIn("| UP |", top)
-        self.assertNotIn("| DN |", top)
-        self.assertIn("| DN | 141.00 |", text)
-        self.assertIn("SELL (trend has been down)", text)
-        self.assertIn("| ZZ | no data |", text)
+        text = report(rows, [], 5, 10, holdings=["DN", "ZZ"])
+        ranking = text.split("### Твоите акции")[0]
+        self.assertIn("| UP |", ranking)
+        self.assertIn("**КУПИ**", ranking)
+        self.assertNotIn("| DN |", ranking)
+        self.assertIn("| DN | 141.00 | -47.2% | - | **ПРОДАЙ** | вече не е във възходящ тренд |", text)
+        self.assertIn("| ZZ | няма данни |", text)
+        held = report(rows, [], 5, 10, holdings=["UP"])
+        self.assertIn("| UP | 359.00 | +54.1% | 1 | ДРЪЖ |", held)
+        self.assertNotIn("КУПИ", held.split("Правило")[1].split("### Твоите")[0].split("---|\n")[1])
+
+    def test_decide(self):
+        ranked = list("ABCDEFGH")
+        self.assertEqual(decide(ranked, [], 3, 5), ([], ["A", "B", "C"], []))
+        # D is outside the top 3 but inside the exit rank: keep it, fill the two free slots from the top
+        self.assertEqual(decide(ranked, ["D"], 3, 5), ([], ["A", "B"], ["D"]))
+        # G fell below the exit rank, Z left the uptrend list entirely: both go
+        self.assertEqual(decide(ranked, ["A", "G", "Z"], 3, 5), (["G", "Z"], ["B", "C"], ["A"]))
+        self.assertEqual(decide(ranked, ["C", "D", "E"], 3, 5), ([], [], ["C", "D", "E"]))
+
+    def test_momentum(self):
+        self.assertIsNone(momentum([1.0] * 200, 20, 50))
+        self.assertAlmostEqual(momentum([100 + i for i in range(201)], 20, 50), 300 / 174 - 1)
+        self.assertIsNone(momentum([400 - i for i in range(201)], 20, 50))
+
+    def test_rotation_backtest_buys_the_riser_next_open(self):
+        days = [dt.date(2020, 1, 1) + dt.timedelta(d) for d in range(260)]
+        data = {"UP": {d: (100 + i, 100 + i) for i, d in enumerate(days)},
+                "DN": {d: (400 - i, 400 - i) for i, d in enumerate(days)}}
+        r = backtest_rotation(days, data, ["UP", "DN"], top=1, exit_rank=1, rebalance=5, fee=0, slippage=0, cash=1000)
+        self.assertEqual(r["trades"], 1)  # bought UP once, never DN, never sold
+        self.assertEqual(r["curve"][0], (days[200], 1000))  # decision day: still cash
+        self.assertAlmostEqual(r["curve"][-1][1], 1000 * 359 / 301)  # filled at day 201's open (301)
+        st = stats(r["curve"])
+        self.assertAlmostEqual(st["total"], 359 / 301 - 1)
+        self.assertEqual(st["max_dd"], 0)
+        costly = backtest_rotation(days, data, ["UP", "DN"], top=1, exit_rank=1, rebalance=5, fee=0.01, slippage=0, cash=1000)
+        self.assertAlmostEqual(costly["curve"][-1][1], 990 * 359 / 301)
+        self.assertAlmostEqual(costly["fees"], 10)
 
 
 if __name__ == "__main__":
