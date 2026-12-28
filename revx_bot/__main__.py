@@ -1,4 +1,4 @@
-"""python -m revx_bot backtest|paper|signals|scan ..."""
+"""python -m revx_bot backtest|paper|signals|scan|rotation ..."""
 import argparse
 import datetime as dt
 import time
@@ -6,6 +6,7 @@ import time
 from .api import INTERVALS, fetch_best_bid_ask, fetch_candles
 from .backtest import backtest
 from .paper import PaperAccount
+from .rotation import backtest_rotation, equal_weight_curve, load_history, single_curve, stats
 from .scan import report, scan, sp500
 from .stocks import action, fetch_daily, regime
 from .strategy import signal
@@ -88,15 +89,38 @@ def cmd_scan(a):
     while True:
         universe = sp500()
         known = {u[0] for u in universe}
-        universe += [(h, h, "(holding)") for h in holdings if h not in known]
+        universe += [(h, h, "(твоя)", "") for h in holdings if h not in known]
         rows, failed = scan(universe, a.fast, a.slow, a.live)
         now = dt.datetime.now(dt.UTC).strftime("%Y-%m-%d %H:%M UTC")
-        print(report(rows, failed, a.top, holdings, a.live, now), flush=True)
+        print(report(rows, failed, a.top, a.exit_rank, holdings, a.live, now), flush=True)
         if len(failed) > len(universe) // 2:
             raise SystemExit(f"scan failed for {len(failed)} of {len(universe)} symbols, e.g. {failed[:3]}")
         if not a.watch:
             break
         time.sleep(a.watch)
+
+
+def cmd_rotation(a):
+    members = sp500()
+    calendar, data, failed = load_history([m[0] for m in members], a.years)
+    start = calendar[200]
+    # Only stocks already in the index when the test starts: later entrants got in BECAUSE they soared,
+    # so ranking them by momentum in hindsight inflates the result enormously.
+    symbols = [m[0] for m in members if m[0] in data and (a.all_members or (m[3] and m[3] < start.isoformat()))]
+    r = backtest_rotation(calendar, data, symbols, a.top, a.exit_rank, a.rebalance, a.fast, a.slow, a.fee, a.slippage)
+    curves = [(f"Rotation top {a.top}", r["curve"]), ("Same stocks, equal weight", equal_weight_curve(calendar, data, symbols)),
+              ("SPY buy and hold", single_curve(calendar, data["SPY"]))]
+    print(f"Period {start} .. {calendar[-1]}, {len(symbols)} stocks"
+          f" ({'ALL current members: hindsight-biased' if a.all_members else 'members since before the start'}), {len(failed)} failed to load")
+    print(f"Rules: top {a.top}, exit rank {a.exit_rank}, rebalance every {a.rebalance} days, fee {a.fee:.2%}, slippage {a.slippage:.2%}")
+    print(f"Rotation made {r['trades']} trades, fees {r['fees'] / r['start_cash']:.0%} of starting capital\n")
+    all_stats = [(n, stats(c)) for n, c in curves]
+    print(f"{'':<28}{'total':>10}{'per year':>10}{'max drop':>10}")
+    for n, st in all_stats:
+        print(f"{n:<28}{st['total']:>+10.1%}{st['cagr']:>+10.1%}{st['max_dd']:>10.1%}")
+    print("\nBy year:  " + "  ".join(f"{y}" for y in all_stats[0][1]["yearly"]))
+    for n, st in all_stats:
+        print(f"{n[:9]:<10}" + "  ".join(f"{v:>+4.0%}" for v in st["yearly"].values()))
 
 
 def main():
@@ -127,12 +151,24 @@ def main():
     sub.choices["paper"].add_argument("--once", action="store_true", help="run a single check and exit")
     s = sub.add_parser("scan", help="rank the S&P 500 by momentum, uptrends only")
     s.set_defaults(fn=cmd_scan)
-    s.add_argument("--top", type=int, default=15)
+    s.add_argument("--top", type=int, default=10, help="portfolio size")
+    s.add_argument("--exit-rank", type=int, default=20, help="sell a holding once it ranks below this")
     s.add_argument("--fast", type=int, default=20)
     s.add_argument("--slow", type=int, default=50)
     s.add_argument("--holdings", default="holdings.txt", help="file with tickers you own, one per line")
     s.add_argument("--live", action="store_true", help="include today's unfinished bar (provisional)")
     s.add_argument("--watch", type=int, default=0, help="repeat every N seconds")
+    s = sub.add_parser("rotation", help="backtest the scan's buy/hold/sell rules as a portfolio")
+    s.set_defaults(fn=cmd_rotation)
+    s.add_argument("--years", type=int, default=10)
+    s.add_argument("--top", type=int, default=10)
+    s.add_argument("--exit-rank", type=int, default=20)
+    s.add_argument("--rebalance", type=int, default=5, help="trading days between decisions")
+    s.add_argument("--fast", type=int, default=20)
+    s.add_argument("--slow", type=int, default=50)
+    s.add_argument("--fee", type=float, default=0.0025, help="assumed broker fee per trade")
+    s.add_argument("--slippage", type=float, default=0.0005)
+    s.add_argument("--all-members", action="store_true", help="include stocks that joined the index later (biased)")
     a = p.parse_args()
     if a.fast >= a.slow:
         p.error("--fast must be smaller than --slow")
