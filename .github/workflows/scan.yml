@@ -10,6 +10,8 @@ on:
 permissions:
   contents: read
   issues: write
+  pages: write
+  id-token: write
 
 concurrency:
   group: stock-scan
@@ -27,7 +29,7 @@ jobs:
         env:
           LIVE: ${{ github.event.schedule == '43 14-20 * * 1-5' && '--live' || '' }}
         run: |
-          python3 -m revx_bot scan $LIVE > report.md
+          python3 -m revx_bot scan $LIVE --html site/index.html > report.md
           cat report.md >> "$GITHUB_STEP_SUMMARY"
       - name: Publish to the "Stock scan" issue
         if: github.event_name != 'pull_request'
@@ -44,3 +46,21 @@ jobs:
             gh issue edit "$n" --repo "$GITHUB_REPOSITORY" --body-file report.md
             [ -n "$LIVE" ] || gh issue comment "$n" --repo "$GITHUB_REPOSITORY" --body-file report.md
           fi
+      - name: Upload the web page
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  page:
+    # Publishes the phone-friendly page to GitHub Pages (Settings -> Pages -> Source: GitHub Actions).
+    if: github.event_name != 'pull_request'
+    needs: scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

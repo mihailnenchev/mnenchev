@@ -5,7 +5,8 @@ from revx_bot.paper import PaperAccount
 import datetime as dt
 
 from revx_bot.rotation import WINDOW, backtest_rotation, decide, make_score, momentum, stats
-from revx_bot.scan import analyse, report
+from revx_bot.page import render
+from revx_bot.scan import analyse, report, view
 from revx_bot.stocks import action, parse_chart, regime
 from revx_bot.strategy import signal
 
@@ -88,16 +89,29 @@ class Tests(unittest.TestCase):
         self.assertEqual((down["above_long"], down["signal"]), (False, "sell"))
         rows = [dict(up, symbol="UP", name="Up Co", sector="Tech", uptrend=True),
                 dict(down, symbol="DN", name="Down Co", sector="Tech", uptrend=False)]
-        text = report(rows, [], 5, 10, holdings=["DN", "ZZ"])
+        text = report(view(rows, [], 5, 10, holdings=["DN", "ZZ"]))
         ranking = text.split("### Твоите акции")[0]
         self.assertIn("| UP |", ranking)
         self.assertIn("**КУПИ**", ranking)
         self.assertNotIn("| DN |", ranking)
         self.assertIn("| DN | 141.00 | -47.2% | - | **ПРОДАЙ** | вече не е във възходящ тренд |", text)
         self.assertIn("| ZZ | няма данни |", text)
-        held = report(rows, [], 5, 10, holdings=["UP"])
+        held = report(view(rows, [], 5, 10, holdings=["UP"]))
         self.assertIn("| UP | 359.00 | +54.1% | 1 | ДРЪЖ |", held)
         self.assertNotIn("КУПИ", held.split("Правило")[1].split("### Твоите")[0].split("---|\n")[1])
+
+    def test_page_renders_actions_and_escapes_names(self):
+        up = analyse([100 + i for i in range(260)], 20, 50)
+        down = analyse([400 - i for i in range(260)], 20, 50)
+        rows = [dict(up, symbol="UP", name="Up <b>& Co", sector="Tech", uptrend=True),
+                dict(down, symbol="DN", name="Down Co", sector="Tech", uptrend=False)]
+        html = render(view(rows, [], 5, 10, holdings=["DN", "ZZ"], when="2026-01-01 10:00 UTC"))
+        self.assertTrue(html.startswith("<!DOCTYPE html>"))
+        self.assertIn("Up &lt;b&gt;&amp; Co", html)
+        self.assertNotIn("<b>&", html)
+        for word in ("КУПИ", "ПРОДАЙ", "провери ръчно", "+54.1%", "2026-01-01 10:00 UTC", "<polyline"):
+            self.assertIn(word, html)
+        self.assertIn("празен", render(view(rows, [], 5, 10)))
 
     def test_decide(self):
         ranked = list("ABCDEFGH")
