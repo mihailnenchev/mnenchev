@@ -6,7 +6,9 @@ import time
 from .api import INTERVALS, fetch_best_bid_ask, fetch_candles
 from .backtest import backtest
 from .paper import PaperAccount
-from .rotation import backtest_rotation, equal_weight_curve, load_history, single_curve, stats
+import bisect
+
+from .rotation import WINDOW, backtest_rotation, equal_weight_curve, load_history, make_score, single_curve, stats
 from .scan import report, scan, sp500
 from .stocks import action, fetch_daily, regime
 from .strategy import signal
@@ -103,16 +105,23 @@ def cmd_scan(a):
 def cmd_rotation(a):
     members = sp500()
     calendar, data, failed = load_history([m[0] for m in members], a.years)
-    start = calendar[200]
+    lo = max(WINDOW, bisect.bisect_left(calendar, dt.date.fromisoformat(a.start)) if a.start else 0)
+    hi = bisect.bisect_right(calendar, dt.date.fromisoformat(a.end)) if a.end else len(calendar)
     # Only stocks already in the index when the test starts: later entrants got in BECAUSE they soared,
     # so ranking them by momentum in hindsight inflates the result enormously.
-    symbols = [m[0] for m in members if m[0] in data and (a.all_members or (m[3] and m[3] < start.isoformat()))]
-    r = backtest_rotation(calendar, data, symbols, a.top, a.exit_rank, a.rebalance, a.fast, a.slow, a.fee, a.slippage)
-    curves = [(f"Rotation top {a.top}", r["curve"]), ("Same stocks, equal weight", equal_weight_curve(calendar, data, symbols)),
-              ("SPY buy and hold", single_curve(calendar, data["SPY"]))]
-    print(f"Period {start} .. {calendar[-1]}, {len(symbols)} stocks"
+    symbols = [m[0] for m in members if m[0] in data and (a.all_members or (m[3] and m[3] < calendar[lo].isoformat()))]
+    run = lambda offset: backtest_rotation(
+        calendar, data, symbols, a.top, a.exit_rank, a.rebalance, fee=a.fee, slippage=a.slippage,
+        score=make_score(a.score, not a.no_trend, a.fast, a.slow), window=WINDOW,
+        regime="SPY" if a.regime else None, start=lo + offset, end=hi)
+    r = run(0)
+    curves = [(f"Rotation top {a.top}", r["curve"]),
+              ("Same stocks, equal weight", equal_weight_curve(calendar, data, symbols, start=lo, end=hi)),
+              ("SPY buy and hold", single_curve(calendar, data["SPY"], start=lo, end=hi))]
+    print(f"Period {calendar[lo]} .. {calendar[hi - 1]}, {len(symbols)} stocks"
           f" ({'ALL current members: hindsight-biased' if a.all_members else 'members since before the start'}), {len(failed)} failed to load")
-    print(f"Rules: top {a.top}, exit rank {a.exit_rank}, rebalance every {a.rebalance} days, fee {a.fee:.2%}, slippage {a.slippage:.2%}")
+    print(f"Rules: score {a.score}, uptrend filter {'off' if a.no_trend else 'on'}, market filter {'on' if a.regime else 'off'}, "
+          f"top {a.top}, exit rank {a.exit_rank}, rebalance every {a.rebalance} days, fee {a.fee:.2%}, slippage {a.slippage:.2%}")
     print(f"Rotation made {r['trades']} trades, fees {r['fees'] / r['start_cash']:.0%} of starting capital\n")
     all_stats = [(n, stats(c)) for n, c in curves]
     print(f"{'':<28}{'total':>10}{'per year':>10}{'max drop':>10}")
@@ -121,6 +130,11 @@ def cmd_rotation(a):
     print("\nBy year:  " + "  ".join(f"{y}" for y in all_stats[0][1]["yearly"]))
     for n, st in all_stats:
         print(f"{n[:9]:<10}" + "  ".join(f"{v:>+4.0%}" for v in st["yearly"].values()))
+    if a.rebalance > 1:  # the same rule started on other days: a wide spread means the headline number is luck
+        step = max(1, a.rebalance // 5)
+        luck = [stats(run(o)["curve"])["cagr"] for o in range(step, a.rebalance, step)] + [all_stats[0][1]["cagr"]]
+        print(f"\nTiming luck: per-year return with {len(luck)} different rebalance days: "
+              f"min {min(luck):+.1%}, average {sum(luck) / len(luck):+.1%}, max {max(luck):+.1%}")
 
 
 def main():
@@ -169,6 +183,11 @@ def main():
     s.add_argument("--fee", type=float, default=0.0025, help="assumed broker fee per trade")
     s.add_argument("--slippage", type=float, default=0.0005)
     s.add_argument("--all-members", action="store_true", help="include stocks that joined the index later (biased)")
+    s.add_argument("--score", default="r6", choices=("r6", "r12_1", "radj"), help="ranking measure")
+    s.add_argument("--no-trend", action="store_true", help="rank all stocks, not only confirmed uptrends")
+    s.add_argument("--regime", action="store_true", help="hold cash while SPY is below its 200-day average")
+    s.add_argument("--start", help="first decision day, YYYY-MM-DD")
+    s.add_argument("--end", help="last day, YYYY-MM-DD")
     a = p.parse_args()
     if a.fast >= a.slow:
         p.error("--fast must be smaller than --slow")

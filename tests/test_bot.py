@@ -4,7 +4,7 @@ from revx_bot.backtest import backtest
 from revx_bot.paper import PaperAccount
 import datetime as dt
 
-from revx_bot.rotation import backtest_rotation, decide, momentum, stats
+from revx_bot.rotation import WINDOW, backtest_rotation, decide, make_score, momentum, stats
 from revx_bot.scan import analyse, report
 from revx_bot.stocks import action, parse_chart, regime
 from revx_bot.strategy import signal
@@ -127,6 +127,27 @@ class Tests(unittest.TestCase):
         costly = backtest_rotation(days, data, ["UP", "DN"], top=1, exit_rank=1, rebalance=5, fee=0.01, slippage=0, cash=1000)
         self.assertAlmostEqual(costly["curve"][-1][1], 990 * 359 / 301)
         self.assertAlmostEqual(costly["fees"], 10)
+
+    def test_make_score(self):
+        up = [100.0 + i for i in range(WINDOW + 1)]
+        self.assertAlmostEqual(make_score("r6")(up), up[-1] / up[-127] - 1)
+        self.assertAlmostEqual(make_score("r12_1")(up), up[-22] / up[-253] - 1)
+        self.assertGreater(make_score("radj")(up), 0)
+        down = up[::-1]
+        self.assertIsNone(make_score("r6")(down))
+        self.assertLess(make_score("r6", trend=False)(down), 0)
+
+    def test_market_filter_keeps_cash_and_date_range(self):
+        days = [dt.date(2020, 1, 1) + dt.timedelta(d) for d in range(260)]
+        data = {"UP": {d: (100 + i, 100 + i) for i, d in enumerate(days)},
+                "BEAR": {d: (400 - i, 400 - i) for i, d in enumerate(days)}}
+        kw = dict(top=1, exit_rank=1, rebalance=5, fee=0, slippage=0, cash=1000)
+        off = backtest_rotation(days, data, ["UP"], regime="BEAR", **kw)
+        self.assertEqual((off["trades"], off["curve"][-1][1]), (0, 1000))
+        on = backtest_rotation(days, data, ["UP"], regime="UP", **kw)
+        self.assertEqual(on["trades"], 1)
+        part = backtest_rotation(days, data, ["UP"], start=220, end=240, **kw)
+        self.assertEqual((part["curve"][0][0], part["curve"][-1][0], len(part["curve"])), (days[220], days[239], 20))
 
 
 if __name__ == "__main__":
