@@ -28,6 +28,7 @@ def analyse(closes, fast, slow):
     return {
         "close": closes[-1], "r1": ret(M1), "r3": ret(M3), "r6": ret(M6),
         "above_long": closes[-1] > sma(closes, LONG), "signal": sig, "age": age, "action": action(sig, age),
+        "spark": [round(c, 2) for c in closes[-M6 - 1::3]],  # ~6 months of closes for a small trend line
     }
 
 
@@ -50,38 +51,54 @@ def scan(universe, fast=20, slow=50, live=False, workers=8):
     return rows, [(s, str(r)) for s, r in results if not isinstance(r, dict)]
 
 
-def report(rows, failed, top, exit_rank, holdings=(), live=False, when=""):
-    """Markdown report in Bulgarian with a КУПИ / ДРЪЖ / ПРОДАЙ action per stock (rules: rotation.decide)."""
-    pct = lambda x: f"{x * 100:+.1f}%"
+def view(rows, failed, top, exit_rank, holdings=(), live=False, when=""):
+    """Everything a report shows, with one КУПИ / ДРЪЖ / ПРОДАЙ action per stock (rules: rotation.decide)."""
     leaders = [r for r in rows if r["uptrend"]]
     ranked = [r["symbol"] for r in leaders]
     sell, buy, hold = decide(ranked, list(holdings), top, exit_rank)
-    label = lambda sym: "**КУПИ**" if sym in buy else "ДРЪЖ" if sym in hold else "наблюдавай"
-    out = [f"## Скенер на акции {when}" + (" (НА ЖИВО, предварително: днешната свещ не е затворена)" if live else ""), "",
-           f"Сканирани {len(rows)} акции, {len(leaders)} във възходящ тренд (цена над {LONG}-дневната средна и "
-           f"бърза средна над бавната). Незаредени: {len(failed)}.", "",
-           f"Правило: държиш до {top} акции. Купуваш от върха на класирането, докато има свободни места; "
-           f"продаваш акция, когато излезе от първите {exit_rank} или трендът ѝ се обърне надолу.", "",
-           f"### Класиране: първите {exit_rank} по ръст за 6 месеца", "",
+    by, rank = {r["symbol"]: r for r in rows}, {s: i for i, s in enumerate(ranked, 1)}
+    owned = []
+    for h in holdings:
+        if h not in by:
+            owned.append({"symbol": h, "row": None, "rank": None, "action": "провери ръчно", "reason": "не се зареди"})
+        elif h in hold:
+            owned.append({"symbol": h, "row": by[h], "rank": rank[h], "action": "ДРЪЖ", "reason": f"в първите {exit_rank}"})
+        else:
+            why = f"излезе от първите {exit_rank}" if h in rank else "вече не е във възходящ тренд"
+            owned.append({"symbol": h, "row": by[h], "rank": rank.get(h), "action": "ПРОДАЙ", "reason": why})
+    return {
+        "when": when, "live": live, "scanned": len(rows), "uptrend": len(leaders), "failed": len(failed),
+        "top": top, "exit_rank": exit_rank, "holdings": owned,
+        "leaders": [dict(r, rank=i, label="КУПИ" if r["symbol"] in buy else "ДРЪЖ" if r["symbol"] in hold else "наблюдавай")
+                    for i, r in enumerate(leaders[:exit_rank], 1)],
+    }
+
+
+def report(v):
+    """Markdown report in Bulgarian from a `view`."""
+    pct = lambda x: f"{x * 100:+.1f}%"
+    bold = lambda a: f"**{a}**" if a in ("КУПИ", "ПРОДАЙ") else a
+    out = [f"## Скенер на акции {v['when']}" + (" (НА ЖИВО, предварително: днешната свещ не е затворена)" if v["live"] else ""), "",
+           f"Сканирани {v['scanned']} акции, {v['uptrend']} във възходящ тренд (цена над {LONG}-дневната средна и "
+           f"бърза средна над бавната). Незаредени: {v['failed']}.", "",
+           f"Правило: държиш до {v['top']} акции. Купуваш от върха на класирането, докато има свободни места; "
+           f"продаваш акция, когато излезе от първите {v['exit_rank']} или трендът ѝ се обърне надолу.", "",
+           f"### Класиране: първите {v['exit_rank']} по ръст за 6 месеца", "",
            "| # | Тикер | Компания | Сектор | Цена | 1 м. | 3 м. | 6 м. | Тренд (дни) | Действие |",
            "|---|---|---|---|---|---|---|---|---|---|"]
-    out += [f"| {i} | {r['symbol']} | {r['name']} | {r['sector']} | {r['close']:.2f} | {pct(r['r1'])} | {pct(r['r3'])} | "
-            f"{pct(r['r6'])} | {r['age']} | {label(r['symbol'])} |" for i, r in enumerate(leaders[:exit_rank], 1)]
+    out += [f"| {r['rank']} | {r['symbol']} | {r['name']} | {r['sector']} | {r['close']:.2f} | {pct(r['r1'])} | {pct(r['r3'])} | "
+            f"{pct(r['r6'])} | {r['age']} | {bold(r['label'])} |" for r in v["leaders"]]
     out += ["", "### Твоите акции (holdings.txt)", ""]
-    if holdings:
-        by, rank = {r["symbol"]: r for r in rows}, {s: i for i, s in enumerate(ranked, 1)}
+    if v["holdings"]:
         out += ["| Тикер | Цена | 6 м. | Място | Действие | Причина |", "|---|---|---|---|---|---|"]
-        for h in holdings:
-            r = by.get(h)
+        for h in v["holdings"]:
+            r = h["row"]
             if r is None:
-                out.append(f"| {h} | няма данни | | | провери ръчно | не се зареди |")
-            elif h in hold:
-                out.append(f"| {h} | {r['close']:.2f} | {pct(r['r6'])} | {rank[h]} | ДРЪЖ | в първите {exit_rank} |")
+                out.append(f"| {h['symbol']} | няма данни | | | {h['action']} | {h['reason']} |")
             else:
-                why = f"излезе от първите {exit_rank}" if h in rank else "вече не е във възходящ тренд"
-                out.append(f"| {h} | {r['close']:.2f} | {pct(r['r6'])} | {rank.get(h, '-')} | **ПРОДАЙ** | {why} |")
+                out.append(f"| {h['symbol']} | {r['close']:.2f} | {pct(r['r6'])} | {h['rank'] or '-'} | {bold(h['action'])} | {h['reason']} |")
     else:
-        out.append(f"Файлът е празен, затова първите {top} са отбелязани с КУПИ. Впиши притежаваните тикери, "
+        out.append(f"Файлът е празен, затова първите {v['top']} са отбелязани с КУПИ. Впиши притежаваните тикери, "
                    "за да получаваш ДРЪЖ и ПРОДАЙ.")
     out += ["", "Не е инвестиционен съвет. Класирането е само по цени. В backtest за 2017–2026 г. това правило "
             "не изпревари индекса (виж README)."]

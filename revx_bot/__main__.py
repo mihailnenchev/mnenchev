@@ -1,5 +1,6 @@
 """python -m revx_bot backtest|paper|signals|scan|rotation ..."""
 import argparse
+import os
 import datetime as dt
 import time
 
@@ -9,7 +10,8 @@ from .paper import PaperAccount
 import bisect
 
 from .rotation import WINDOW, backtest_rotation, equal_weight_curve, load_history, make_score, single_curve, stats
-from .scan import report, scan, sp500
+from .page import render
+from .scan import report, scan, sp500, view
 from .stocks import action, fetch_daily, regime
 from .strategy import signal
 
@@ -94,7 +96,12 @@ def cmd_scan(a):
         universe += [(h, h, "(твоя)", "") for h in holdings if h not in known]
         rows, failed = scan(universe, a.fast, a.slow, a.live)
         now = dt.datetime.now(dt.UTC).strftime("%Y-%m-%d %H:%M UTC")
-        print(report(rows, failed, a.top, a.exit_rank, holdings, a.live, now), flush=True)
+        v = view(rows, failed, a.top, a.exit_rank, holdings, a.live, now)
+        print(report(v), flush=True)
+        if a.html:
+            os.makedirs(os.path.dirname(os.path.abspath(a.html)), exist_ok=True)
+            with open(a.html, "w", encoding="utf-8") as f:
+                f.write(render(v))
         if len(failed) > len(universe) // 2:
             raise SystemExit(f"scan failed for {len(failed)} of {len(universe)} symbols, e.g. {failed[:3]}")
         if not a.watch:
@@ -172,6 +179,7 @@ def main():
     s.add_argument("--holdings", default="holdings.txt", help="file with tickers you own, one per line")
     s.add_argument("--live", action="store_true", help="include today's unfinished bar (provisional)")
     s.add_argument("--watch", type=int, default=0, help="repeat every N seconds")
+    s.add_argument("--html", help="also write the report as a phone-friendly web page to this file")
     s = sub.add_parser("rotation", help="backtest the scan's buy/hold/sell rules as a portfolio")
     s.set_defaults(fn=cmd_rotation)
     s.add_argument("--years", type=int, default=10)
