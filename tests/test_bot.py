@@ -2,6 +2,7 @@ import unittest
 
 from revx_bot.backtest import backtest
 from revx_bot.paper import PaperAccount
+from revx_bot.stocks import action, parse_chart, regime
 from revx_bot.strategy import signal
 
 
@@ -41,6 +42,29 @@ class Tests(unittest.TestCase):
     def test_backtest_uptrend_profits(self):
         r = backtest(candles(list(range(10, 40))), 2, 5, fee_rate=0, slippage=0)
         self.assertGreater(r["return_pct"], 0)
+
+    def test_regime_age_and_action(self):
+        self.assertEqual(regime([1, 1], 1, 3), (None, 0))
+        self.assertEqual(regime([5, 5, 5, 9], 1, 3), ("buy", 1))
+        self.assertEqual(regime([5, 5, 5, 9, 12, 15], 1, 3), ("buy", 3))
+        self.assertEqual(regime([9, 9, 9, 5], 1, 3), ("sell", 1))
+        self.assertEqual([action("buy", 1), action("buy", 2), action("sell", 1), action("sell", 4)],
+                         ["BUY", "hold", "SELL", "stay out"])
+
+    def test_parse_chart_adjusts_skips_gaps_and_drops_forming_bar(self):
+        payload = {"chart": {"result": [{
+            "meta": {"currency": "USD", "currentTradingPeriod": {"regular": {"start": 300, "end": 400}}},
+            "timestamp": [100, 200, 300],
+            "indicators": {
+                "quote": [{"open": [10, None, 30], "high": [12, None, 33], "low": [9, None, 29],
+                           "close": [10, None, 30], "volume": [1, None, 3]}],
+                "adjclose": [{"adjclose": [5, None, 30]}],
+            },
+        }]}}
+        _, during = parse_chart(payload, now=350)
+        self.assertEqual([(c["start"], c["open"], c["close"]) for c in during], [(100000, 5, 5)])
+        _, after = parse_chart(payload, now=450)
+        self.assertEqual([c["close"] for c in after], [5, 30])
 
 
 if __name__ == "__main__":

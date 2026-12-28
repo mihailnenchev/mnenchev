@@ -1,4 +1,4 @@
-"""python -m revx_bot backtest|paper ..."""
+"""python -m revx_bot backtest|paper|signals ..."""
 import argparse
 import datetime as dt
 import time
@@ -6,6 +6,7 @@ import time
 from .api import INTERVALS, fetch_best_bid_ask, fetch_candles
 from .backtest import backtest
 from .paper import PaperAccount
+from .stocks import action, fetch_daily, regime
 from .strategy import signal
 
 
@@ -53,6 +54,26 @@ def cmd_paper(a):
         time.sleep(a.poll)
 
 
+def cmd_signals(a):
+    print(f"Daily signals, SMA {a.fast}/{a.slow}, closed bars only. Backtest: fee {a.fee:.2%}, slippage {a.slippage:.2%}")
+    print(f"{'symbol':<8}{'last bar':<12}{'close':>10} {'cur':<4}{'trend':<6}{'bars':>5}  {'ACTION':<9}{'strategy':>10}{'buy&hold':>10}{'max DD':>9}")
+    for sym in a.symbols:
+        try:
+            meta, candles = fetch_daily(sym, a.range)
+        except (OSError, KeyError, TypeError, IndexError) as e:
+            print(f"{sym:<8}error: {e}")
+            continue
+        if len(candles) < a.slow + 1:
+            print(f"{sym:<8}not enough history ({len(candles)} bars)")
+            continue
+        sig, age = regime([c["close"] for c in candles], a.fast, a.slow)
+        r = backtest(candles, a.fast, a.slow, 1000.0, a.fee, a.slippage, a.stop_loss)
+        last = candles[-1]
+        print(f"{sym:<8}{iso(last['start'])[:10]:<12}{last['close']:>10.2f} {meta.get('currency', ''):<4}"
+              f"{'up' if sig == 'buy' else 'down' if sig == 'sell' else '-':<6}{age:>5}  {action(sig, age):<9}"
+              f"{r['return_pct']:>+9.1f}%{r['buy_and_hold_pct']:>+9.1f}%{r['max_drawdown_pct']:>8.1f}%")
+
+
 def main():
     p = argparse.ArgumentParser(prog="revx_bot")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -67,6 +88,15 @@ def main():
         s.add_argument("--fee", type=float, default=0.0009)
         s.add_argument("--stop-loss", type=float, default=0.0, help="e.g. 0.05 = sell 5%% below entry")
     sub.choices["backtest"].add_argument("--slippage", type=float, default=0.0003)
+    s = sub.add_parser("signals", help="daily stock signals to execute by hand")
+    s.set_defaults(fn=cmd_signals)
+    s.add_argument("symbols", nargs="+", help="Yahoo Finance tickers, e.g. AAPL MSFT")
+    s.add_argument("--range", default="2y", help="history to load, e.g. 1y, 2y, 5y")
+    s.add_argument("--fast", type=int, default=20)
+    s.add_argument("--slow", type=int, default=50)
+    s.add_argument("--fee", type=float, default=0.0025, help="assumed broker fee per trade")
+    s.add_argument("--slippage", type=float, default=0.0005)
+    s.add_argument("--stop-loss", type=float, default=0.0)
     sub.choices["paper"].add_argument("--state", default="paper_state.json")
     sub.choices["paper"].add_argument("--poll", type=int, default=60, help="seconds between checks")
     sub.choices["paper"].add_argument("--once", action="store_true", help="run a single check and exit")
