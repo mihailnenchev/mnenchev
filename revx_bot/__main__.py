@@ -1,4 +1,4 @@
-"""python -m revx_bot backtest|paper|signals ..."""
+"""python -m revx_bot backtest|paper|signals|scan ..."""
 import argparse
 import datetime as dt
 import time
@@ -6,6 +6,7 @@ import time
 from .api import INTERVALS, fetch_best_bid_ask, fetch_candles
 from .backtest import backtest
 from .paper import PaperAccount
+from .scan import report, scan, sp500
 from .stocks import action, fetch_daily, regime
 from .strategy import signal
 
@@ -74,6 +75,30 @@ def cmd_signals(a):
               f"{r['return_pct']:>+9.1f}%{r['buy_and_hold_pct']:>+9.1f}%{r['max_drawdown_pct']:>8.1f}%")
 
 
+def read_tickers(path):
+    try:
+        with open(path) as f:
+            return [ln.split("#")[0].strip().upper() for ln in f if ln.split("#")[0].strip()]
+    except FileNotFoundError:
+        return []
+
+
+def cmd_scan(a):
+    holdings = read_tickers(a.holdings)
+    while True:
+        universe = sp500()
+        known = {u[0] for u in universe}
+        universe += [(h, h, "(holding)") for h in holdings if h not in known]
+        rows, failed = scan(universe, a.fast, a.slow, a.live)
+        now = dt.datetime.now(dt.UTC).strftime("%Y-%m-%d %H:%M UTC")
+        print(report(rows, failed, a.top, holdings, a.live, now), flush=True)
+        if len(failed) > len(universe) // 2:
+            raise SystemExit(f"scan failed for {len(failed)} of {len(universe)} symbols, e.g. {failed[:3]}")
+        if not a.watch:
+            break
+        time.sleep(a.watch)
+
+
 def main():
     p = argparse.ArgumentParser(prog="revx_bot")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -100,6 +125,14 @@ def main():
     sub.choices["paper"].add_argument("--state", default="paper_state.json")
     sub.choices["paper"].add_argument("--poll", type=int, default=60, help="seconds between checks")
     sub.choices["paper"].add_argument("--once", action="store_true", help="run a single check and exit")
+    s = sub.add_parser("scan", help="rank the S&P 500 by momentum, uptrends only")
+    s.set_defaults(fn=cmd_scan)
+    s.add_argument("--top", type=int, default=15)
+    s.add_argument("--fast", type=int, default=20)
+    s.add_argument("--slow", type=int, default=50)
+    s.add_argument("--holdings", default="holdings.txt", help="file with tickers you own, one per line")
+    s.add_argument("--live", action="store_true", help="include today's unfinished bar (provisional)")
+    s.add_argument("--watch", type=int, default=0, help="repeat every N seconds")
     a = p.parse_args()
     if a.fast >= a.slow:
         p.error("--fast must be smaller than --slow")

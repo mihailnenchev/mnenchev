@@ -4,6 +4,7 @@ Signals are meant to be executed by hand at a broker without an API (e.g. Revolu
 """
 import json
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -12,7 +13,7 @@ from .strategy import signal
 URL = "https://query1.finance.yahoo.com/v8/finance/chart/{}?range={}&interval=1d"
 
 
-def parse_chart(payload, now=None):
+def parse_chart(payload, now=None, live=False):
     """Closed daily candles, oldest first, adjusted for splits and dividends. Returns (meta, candles)."""
     res = payload["chart"]["result"][0]
     meta, quote = res["meta"], res["indicators"]["quote"][0]
@@ -27,15 +28,23 @@ def parse_chart(payload, now=None):
                         "low": quote["low"][i] * k, "close": adj[i], "volume": quote["volume"][i] or 0})
     session = meta.get("currentTradingPeriod", {}).get("regular", {})
     now = time.time() if now is None else now
-    if candles and session and candles[-1]["start"] / 1000 >= session["start"] and now < session["end"]:
+    forming = bool(candles and session and candles[-1]["start"] / 1000 >= session["start"] and now < session["end"])
+    if forming and not live:
         candles.pop()  # today's bar is still forming
     return meta, candles
 
 
-def fetch_daily(symbol, range_="2y"):
+def fetch_daily(symbol, range_="2y", live=False):
+    """`live=True` keeps today's still-forming bar, so signals are provisional until the close."""
     req = urllib.request.Request(URL.format(urllib.parse.quote(symbol), range_), headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        return parse_chart(json.load(resp))
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                return parse_chart(json.load(resp), live=live)
+        except urllib.error.HTTPError as e:
+            if e.code != 429 or attempt == 2:
+                raise
+            time.sleep(5 * (attempt + 1))  # rate limited: back off and retry
 
 
 def regime(closes, fast, slow):

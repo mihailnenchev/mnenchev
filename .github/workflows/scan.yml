@@ -1,0 +1,46 @@
+name: Stock scan
+
+on:
+  schedule:
+    - cron: "17 22 * * 1-5"    # final: after the US market close, closed bars only
+    - cron: "43 14-20 * * 1-5" # live: hourly during US market hours, provisional
+  workflow_dispatch:
+  pull_request:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: stock-scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests
+        run: python3 -m unittest discover -s tests
+      - name: Scan
+        env:
+          LIVE: ${{ github.event.schedule == '43 14-20 * * 1-5' && '--live' || '' }}
+        run: |
+          python3 -m revx_bot scan $LIVE > report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish to the "Stock scan" issue
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LIVE: ${{ github.event.schedule == '43 14-20 * * 1-5' && '1' || '' }}
+        run: |
+          n=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search 'in:title "Stock scan"' \
+                --json number,title --jq '[.[] | select(.title == "Stock scan")][0].number // empty')
+          if [ -z "$n" ]; then
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "Stock scan" --body-file report.md
+          else
+            # the issue body always shows the latest scan; only the final daily scan adds a comment (= a notification)
+            gh issue edit "$n" --repo "$GITHUB_REPOSITORY" --body-file report.md
+            [ -n "$LIVE" ] || gh issue comment "$n" --repo "$GITHUB_REPOSITORY" --body-file report.md
+          fi

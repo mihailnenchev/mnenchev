@@ -2,6 +2,7 @@ import unittest
 
 from revx_bot.backtest import backtest
 from revx_bot.paper import PaperAccount
+from revx_bot.scan import analyse, report
 from revx_bot.stocks import action, parse_chart, regime
 from revx_bot.strategy import signal
 
@@ -65,6 +66,32 @@ class Tests(unittest.TestCase):
         self.assertEqual([(c["start"], c["open"], c["close"]) for c in during], [(100000, 5, 5)])
         _, after = parse_chart(payload, now=450)
         self.assertEqual([c["close"] for c in after], [5, 30])
+
+    def test_parse_chart_live_keeps_forming_bar(self):
+        payload = {"chart": {"result": [{
+            "meta": {"currentTradingPeriod": {"regular": {"start": 300, "end": 400}}}, "timestamp": [100, 300],
+            "indicators": {"quote": [{k: [10, 30] for k in ("open", "high", "low", "close", "volume")}],
+                           "adjclose": [{"adjclose": [10, 30]}]},
+        }]}}
+        self.assertEqual(len(parse_chart(payload, now=350, live=True)[1]), 2)
+
+    def test_analyse_and_report(self):
+        self.assertIsNone(analyse([1.0] * 200, 20, 50))
+        up = analyse([100 + i for i in range(260)], 20, 50)
+        self.assertTrue(up["above_long"])
+        self.assertEqual(up["signal"], "buy")
+        self.assertAlmostEqual(up["r6"], 359 / 233 - 1)
+        down = analyse([400 - i for i in range(260)], 20, 50)
+        self.assertEqual((down["above_long"], down["signal"]), (False, "sell"))
+        rows = [dict(up, symbol="UP", name="Up Co", sector="Tech", uptrend=True),
+                dict(down, symbol="DN", name="Down Co", sector="Tech", uptrend=False)]
+        text = report(rows, [], 5, holdings=["DN", "ZZ"])
+        top = text.split("### New uptrends")[0]
+        self.assertIn("| UP |", top)
+        self.assertNotIn("| DN |", top)
+        self.assertIn("| DN | 141.00 |", text)
+        self.assertIn("SELL (trend has been down)", text)
+        self.assertIn("| ZZ | no data |", text)
 
 
 if __name__ == "__main__":
