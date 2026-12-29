@@ -35,6 +35,9 @@ jobs:
             sleep 3
           done
           python3 -m revx_bot paper-report state/*.json > report.md
+          # Comparison only: the same trend rule, but all the money goes to the strongest coins. Virtual money.
+          python3 -m revx_bot strongest --pairs $PAIRS --variants 2:90 1:90 --state-dir state/strongest > strongest.md
+          { echo; cat strongest.md; } >> report.md
           cat report.md >> "$GITHUB_STEP_SUMMARY"
       - name: Save state
         if: github.event_name != 'pull_request'

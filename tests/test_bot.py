@@ -181,6 +181,27 @@ class Tests(unittest.TestCase):
         self.assertEqual(text.count("| BTC-EUR |"), 2)  # the never-started account is not listed
         self.assertIn("Още няма сделки.", paper_report([PaperAccount()], "now"))
 
+    def test_strongest_portfolio_rotates_into_the_leaders(self):
+        from revx_bot.strongest import Portfolio, report, targets
+        up = lambda rate: [100 * rate ** i for i in range(120)]
+        closes = {"A-EUR": up(1.01), "B-EUR": up(1.02), "C-EUR": up(1.03), "D-EUR": up(0.99)}
+        self.assertEqual(targets(closes, up(1.01), 2, 90), ["C-EUR", "B-EUR"])  # ranked by gain, downtrend D left out
+        self.assertEqual(targets(closes, up(0.99), 2, 90), [])  # Bitcoin below its average: all cash
+        self.assertEqual(targets({"A-EUR": up(1.01)[:60]}, up(1.01), 2, 90), [])  # too little history to rank
+        px = {p: 10.0 for p in closes}
+        f = Portfolio(top=2, cash=1000.0, fee_rate=0.001)
+        self.assertEqual(f.step(["C-EUR", "B-EUR"], px, px, "t1"), ["BUY C-EUR", "BUY B-EUR"])
+        self.assertAlmostEqual(f.qty["C-EUR"], 49.95)
+        self.assertAlmostEqual(f.cash, 0.0)
+        px2 = dict(px, **{"C-EUR": 20.0})
+        self.assertEqual(f.step(["C-EUR", "A-EUR"], px2, px2, "t2"), ["SELL B-EUR", "BUY A-EUR"])  # winner is kept, not trimmed
+        self.assertAlmostEqual(f.cash, 0.0)
+        self.assertAlmostEqual(f.qty["A-EUR"], 499.0005 * 0.999 / 10)
+        self.assertEqual(f.step([], px2, px2, "t3"), ["SELL C-EUR", "SELL A-EUR"])
+        self.assertEqual(f.qty, {})
+        text = report([f, Portfolio()])
+        self.assertIn("| Най-силните 2 (90 дни) | 1496.00 EUR | +49.60% | +25.00% | в кеш | 6 | t1 |", text)
+
     def test_market_filter(self):
         from revx_bot.strategy import filtered, market_up
         self.assertTrue(market_up([1, 2, 3], 0))  # off
