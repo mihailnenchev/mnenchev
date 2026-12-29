@@ -212,7 +212,7 @@ class LiveTest(unittest.TestCase):
         self.path = self.dir.name + "/live.json"
 
     def test_signature_verifies_with_openssl(self):
-        import base64, shutil, subprocess
+        import base64, json, shutil, subprocess
         from revx_bot.live import sign, signing_message
         if not shutil.which("openssl"):
             self.skipTest("openssl not installed")
@@ -221,6 +221,14 @@ class LiveTest(unittest.TestCase):
         subprocess.run(["openssl", "pkey", "-in", d + "/k.pem", "-pubout", "-out", d + "/p.pem"], check=True, capture_output=True)
         msg = signing_message("1700000000000", "POST", "/api/1.0/orders", "", '{"a":1}')
         self.assertEqual(msg, '1700000000000POST/api/1.0/orders{"a":1}')
+        # the example message from Revolut's "Authenticate requests" guide
+        body = {"client_order_id": "3b364427-1f4f-4f66-9935-86b6fb115d26", "symbol": "BTC-USD", "side": "buy",
+                "order_configuration": {"limit": {"base_size": "0.1", "price": "90000.1"}}}
+        self.assertEqual(
+            signing_message("1765360896219", "POST", "/api/1.0/orders", "", json.dumps(body, separators=(",", ":"))),
+            '1765360896219POST/api/1.0/orders{"client_order_id":"3b364427-1f4f-4f66-9935-86b6fb115d26","symbol":"BTC-USD",'
+            '"side":"buy","order_configuration":{"limit":{"base_size":"0.1","price":"90000.1"}}}')
+        self.assertEqual(signing_message("1", "GET", "/api/1.0/orders/active", "limit=10"), "1GET/api/1.0/orders/activelimit=10")
         with open(d + "/m", "w") as f:
             f.write(msg)
         with open(d + "/k.pem") as f:

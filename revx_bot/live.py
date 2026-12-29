@@ -2,9 +2,8 @@
 
 Endpoints, headers and order bodies follow the official OpenAPI file
 (https://developer.revolut.com/docs/api/revolut-x-crypto-exchange.yml, read 2026-12-29).
-The exact string that gets signed is described only in a guide we could not read, so
-`signing_message` is a best recollection: check it with `python3 -m revx_bot live-check`
-(read-only) before trusting it. A wrong format only produces a 401.
+The signed string follows the official "Authenticate requests" guide. No request has been made
+with a real key yet: run `python3 -m revx_bot live-check` (read-only) first.
 """
 import base64
 import datetime as dt
@@ -33,7 +32,7 @@ class LiveError(Exception):
 
 
 def signing_message(timestamp, method, path, query="", body=""):
-    """UNVERIFIED: timestamp + METHOD + path (with /api) + query (no '?') + body, no separators."""
+    """Per the guide: timestamp + METHOD + path (from /api) + query (no '?') + minified body, no separators."""
     return f"{timestamp}{method}{path}{query}{body}"
 
 
