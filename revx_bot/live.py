@@ -196,7 +196,9 @@ def plan(acct, sig, bid, stop_loss, available, today, halted=False):
             return None, "buy signal ignored: kill switch is on"
         if acct.last_buy_day == today:
             return None, "buy signal ignored: already bought today"
-        amount = min(acct.cash, acct.budget, HARD_CAP_EUR, available.get(quote, 0.0))
+        # cash starts as the budget and then only changes by this bot's own fills, so profits are reinvested
+        # and losses shrink the next buy; it never reaches for other money in the account
+        amount = min(acct.cash, HARD_CAP_EUR, available.get(quote, 0.0))
         if amount < MIN_ORDER_EUR:
             return None, f"buy signal ignored: only {amount:.2f} {quote} usable"
         return market_order(acct.pair, "buy", quote_size=amount), "signal"
