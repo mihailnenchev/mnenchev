@@ -48,6 +48,9 @@ def normalize_key(text):
         raise LiveError("the private key is not PEM text (unexpected characters); paste the whole private.pem")
     if len(body) != 64:  # a PKCS#8 Ed25519 private key is always 48 bytes = 64 base64 characters
         raise LiveError(f"the private key has the wrong length ({len(body)} base64 characters, expected 64); paste the whole private.pem")
+    if not base64.b64decode(body).hex().startswith("302e020100300506032b657004220420"):  # PKCS#8 header of an Ed25519 key
+        raise LiveError("REVX_PRIVATE_KEY is 64 characters but is not an Ed25519 private key; "
+                        "it looks like the API key was pasted there instead of the contents of private.pem")
     return f"-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\n"
 
 
@@ -79,6 +82,10 @@ class Client:
                 pem = f.read()
         if not api_key or not pem:
             raise LiveError("set REVX_API_KEY and REVX_PRIVATE_KEY (PEM text) or REVX_PRIVATE_KEY_FILE")
+        api_key = api_key.strip()
+        if "-----" in api_key or len(api_key) != 64 or not api_key.isalnum():
+            raise LiveError("REVX_API_KEY must be the 64-character key shown by Revolut X, not a PEM file")
+        normalize_key(pem)  # fail early, with a specific message, before any request is made
         return cls(api_key, pem)
 
     def request(self, method, path, params=None, body=None):
