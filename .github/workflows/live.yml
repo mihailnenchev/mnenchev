@@ -56,7 +56,7 @@ jobs:
           status=0
           for item in $ACCOUNTS; do
             pair="${item%%:*}"; budget="${item##*:}"
-            python3 -m revx_bot live --pair "$pair" --budget "$budget" --interval 1440 --stop-loss 0.10 \
+            python3 -m revx_bot live --pair "$pair" --budget "$budget" --interval 1440 --market-filter 100 \
               --state "state/$pair.json" --quiet $flag || status=1
             sleep 3
           done

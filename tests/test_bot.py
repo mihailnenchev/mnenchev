@@ -181,6 +181,22 @@ class Tests(unittest.TestCase):
         self.assertEqual(text.count("| BTC-EUR |"), 2)  # the never-started account is not listed
         self.assertIn("Още няма сделки.", paper_report([PaperAccount()], "now"))
 
+    def test_market_filter(self):
+        from revx_bot.strategy import filtered, market_up
+        self.assertTrue(market_up([1, 2, 3], 0))  # off
+        self.assertFalse(market_up([1, 2, 3], 5))  # not enough history: stay out
+        self.assertTrue(market_up([1, 1, 1, 2], 4))
+        self.assertFalse(market_up([2, 2, 2, 1], 4))
+        self.assertEqual(filtered("buy", [2, 2, 2, 1], 4), "sell")
+        self.assertEqual(filtered("buy", [1, 1, 1, 2], 4), "buy")
+        self.assertEqual(filtered("sell", [1, 1, 1, 2], 4), "sell")
+        self.assertIsNone(filtered(None, [2, 2, 2, 1], 4))
+        rising = [{"start": i, "open": 100 + i, "close": 101 + i, "high": 0, "low": 0, "volume": 0} for i in range(30)]
+        free = backtest(rising, 2, 3)
+        blocked = backtest(rising, 2, 3, allow=[False] * 30)
+        self.assertGreater(free["trades"], 0)
+        self.assertEqual((blocked["trades"], blocked["final"]), (0, 1000.0))
+
 
 class FakeClient:
     """Stands in for the exchange: fills every market order completely at `price`."""
