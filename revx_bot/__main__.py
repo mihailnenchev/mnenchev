@@ -13,18 +13,42 @@ from .rotation import WINDOW, backtest_rotation, equal_weight_curve, load_histor
 from .page import render
 from .scan import report, scan, sp500, view
 from .stocks import action, fetch_daily, regime
-from .strategy import signal
+from .strategy import filtered, market_up, signal
 
 
 def iso(ms):
     return dt.datetime.fromtimestamp(ms / 1000, dt.UTC).strftime("%Y-%m-%d %H:%M")
 
 
+MARKET = "BTC-EUR"  # the market filter looks at Bitcoin
+
+
+def market_closes(a, own):
+    """Closed-candle closes of the market pair; reuses `own` when the pair is the market itself."""
+    return own if a.pair == MARKET else [c["close"] for c in fetch_candles(MARKET, a.interval)[:-1]]
+
+
+def decide(a, closes):
+    """The strategy's signal for this pair, after the market filter."""
+    sig = signal(closes, a.fast, a.slow)
+    return filtered(sig, market_closes(a, closes), a.market_filter) if a.market_filter and sig == "buy" else sig
+
+
 def cmd_backtest(a):
     candles = fetch_candles(a.pair, a.interval)
-    r = backtest(candles, a.fast, a.slow, a.cash, a.fee, a.slippage, a.stop_loss)
+    allow = None
+    if a.market_filter:
+        market = candles if a.pair == MARKET else fetch_candles(MARKET, a.interval)
+        seen, k, allow = [], 0, []
+        for c in candles:  # market closes known at each of this pair's candle closes
+            while k < len(market) and market[k]["start"] <= c["start"]:
+                seen.append(market[k]["close"])
+                k += 1
+            allow.append(market_up(seen, a.market_filter))
+    r = backtest(candles, a.fast, a.slow, a.cash, a.fee, a.slippage, a.stop_loss, allow)
     print(f"{a.pair} {a.interval}m candles: {len(candles)} ({iso(candles[0]['start'])} .. {iso(candles[-1]['start'])} UTC)")
-    print(f"SMA {a.fast}/{a.slow}, fee {a.fee:.2%}, slippage {a.slippage:.2%}, stop-loss {a.stop_loss:.1%}")
+    print(f"SMA {a.fast}/{a.slow}, fee {a.fee:.2%}, slippage {a.slippage:.2%}, stop-loss {a.stop_loss:.1%}, "
+          f"market filter {'BTC > SMA' + str(a.market_filter) if a.market_filter else 'off'}")
     print(f"  strategy:     {r['return_pct']:+.2f}%  (final {r['final']:.2f}, {r['trades']} trades, fees {r['fees']:.2f})")
     print(f"  buy and hold: {r['buy_and_hold_pct']:+.2f}%")
     print(f"  max drawdown: {r['max_drawdown_pct']:.2f}%")
@@ -35,7 +59,7 @@ def step(a, acct):
     closes = [c["close"] for c in fetch_candles(a.pair, a.interval)[:-1]]  # last candle is still forming
     bid, ask = fetch_best_bid_ask(a.pair)
     now = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
-    sig, action = signal(closes, a.fast, a.slow), "hold"
+    sig, action = decide(a, closes), "hold"
     if not acct.started:
         acct.started, acct.start_price, acct.start_cash, acct.pair = now, ask, acct.cash, a.pair
     acct.last_check, acct.last_price, acct.last_signal = now, bid, sig or ""
@@ -111,7 +135,7 @@ def cmd_live(a):
     mode = f"{'REAL ORDERS' if a.confirm_real_money else 'dry run'}{', HALTED' if halted else ''}"
     print(f"LIVE {a.pair} {mode}" if a.quiet else
           f"LIVE {a.pair} budget {acct.budget:.2f} EUR, cash {acct.cash:.2f}, qty {acct.qty:.8f}, {mode}")
-    line = live_step(acct, Client.from_env(), a.state, signal(closes, a.fast, a.slow), bid, a.stop_loss,
+    line = live_step(acct, Client.from_env(), a.state, decide(a, closes), bid, a.stop_loss,
                      confirm=a.confirm_real_money, halted=halted)
     print(line.public if a.quiet else line)
 
@@ -240,6 +264,7 @@ def main():
         s.add_argument("--cash", type=float, default=1000.0, help="starting virtual cash")
         s.add_argument("--fee", type=float, default=0.0009)
         s.add_argument("--stop-loss", type=float, default=0.0, help="e.g. 0.05 = sell 5%% below entry")
+        s.add_argument("--market-filter", type=int, default=0, help="only buy while BTC is above its N-candle average (0 = off)")
     sub.choices["backtest"].add_argument("--slippage", type=float, default=0.0003)
     s = sub.add_parser("paper-report", help="status of paper-trading state files as Markdown")
     s.set_defaults(fn=cmd_paper_report)
@@ -254,7 +279,8 @@ def main():
     s.add_argument("--fast", type=int, default=20)
     s.add_argument("--slow", type=int, default=50)
     s.add_argument("--budget", type=float, default=200.0, help="EUR this bot may use (hard cap 200)")
-    s.add_argument("--stop-loss", type=float, default=0.10)
+    s.add_argument("--stop-loss", type=float, default=0.0)
+    s.add_argument("--market-filter", type=int, default=100, help="only buy while BTC is above its N-candle average (0 = off)")
     s.add_argument("--state", default="live_state.json")
     s.add_argument("--confirm-real-money", action="store_true", help="actually send orders")
     s.add_argument("--quiet", action="store_true", help="leave amounts out of the output (for public logs)")

@@ -15,3 +15,13 @@ def signal(closes, fast, slow):
     if f < s:
         return "sell"
     return None
+
+
+def market_up(closes, n):
+    """Market filter: True when it is off (n == 0) or the last close is above its n-bar average."""
+    return n <= 0 or (len(closes) >= n and closes[-1] > sma(closes, n))
+
+
+def filtered(sig, market_closes, n):
+    """Turn a 'buy' into 'sell' while the wider market (Bitcoin) is below its n-bar average."""
+    return "sell" if sig == "buy" and not market_up(market_closes, n) else sig

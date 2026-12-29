@@ -30,7 +30,7 @@ jobs:
       - name: Trade (virtual money only)
         run: |
           for pair in $PAIRS; do
-            python3 -m revx_bot paper --once --pair "$pair" --interval 1440 --stop-loss 0.10 --state "state/$pair.json"
+            python3 -m revx_bot paper --once --pair "$pair" --interval 1440 --market-filter 100 --state "state/$pair.json"
             sleep 3
           done
           python3 -m revx_bot paper-report state/*.json > report.md
