@@ -213,7 +213,7 @@ class LiveTest(unittest.TestCase):
 
     def test_signature_verifies_with_openssl(self):
         import base64, json, shutil, subprocess
-        from revx_bot.live import sign, signing_message
+        from revx_bot.live import LiveError, sign, signing_message
         if not shutil.which("openssl"):
             self.skipTest("openssl not installed")
         d = self.dir.name
@@ -235,6 +235,16 @@ class LiveTest(unittest.TestCase):
             key = f.read()
         with open(d + "/s", "wb") as f:
             f.write(base64.b64decode(sign(msg, key)))
+        lines = key.strip().split("\n")
+        for pasted in (" ".join(lines), "\n\n  " + key.replace("\n", "\r\n"), lines[1], "".join(lines)):
+            self.assertEqual(sign(msg, pasted), sign(msg, key))  # Ed25519 is deterministic
+        with open(d + "/p.pem") as f:
+            public = f.read()
+        for bad, text in ((public, "public key"), (lines[1][:40], "wrong length"), ("not a key!", "not PEM")):
+            with self.assertRaises(LiveError) as err:
+                sign(msg, bad)
+            self.assertIn(text, str(err.exception))
+            self.assertNotIn(lines[1][:20], str(err.exception))
         ok = subprocess.run(["openssl", "pkeyutl", "-verify", "-pubin", "-inkey", d + "/p.pem", "-rawin", "-in", d + "/m",
                              "-sigfile", d + "/s"], capture_output=True)
         self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
