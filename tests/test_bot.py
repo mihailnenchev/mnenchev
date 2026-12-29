@@ -354,6 +354,23 @@ class LiveTest(unittest.TestCase):
         self.assertIn("already bought today", step(acct, client, self.path, "buy", 100.0, 0.1, confirm=True, today="2026-01-01"))
         self.assertEqual(len(client.sent), 2)
 
+    def test_profit_is_reinvested_and_a_loss_shrinks_the_next_buy(self):
+        from revx_bot.live import LiveAccount, step
+        acct, client = LiveAccount.load(self.path, "BTC-EUR", 50), FakeClient({"EUR": 5000, "BTC": 9})
+        step(acct, client, self.path, "buy", 100.0, 0, confirm=True, today="2026-01-01")
+        client.price = 150.0
+        step(acct, client, self.path, "sell", 150.0, 0, confirm=True, today="2026-01-05")
+        self.assertAlmostEqual(acct.cash, 74.90)  # 0.5 coins sold at 150, less the 0.10 fee
+        step(acct, client, self.path, "buy", 150.0, 0, confirm=True, today="2026-01-09")
+        self.assertEqual(client.sent[-1]["order_configuration"], {"market": {"quote_size": "74.90"}})  # more than the 50 budget
+        client.price = 75.0
+        step(acct, client, self.path, "sell", 75.0, 0, confirm=True, today="2026-01-12")
+        step(acct, client, self.path, "buy", 75.0, 0, confirm=True, today="2026-01-15")
+        self.assertEqual(client.sent[-1]["order_configuration"], {"market": {"quote_size": "37.34"}})  # after a loss: less
+        acct.cash, acct.qty = 950.0, 0.0
+        step(acct, client, self.path, "buy", 75.0, 0, confirm=True, today="2026-01-20")
+        self.assertEqual(client.sent[-1]["order_configuration"], {"market": {"quote_size": "200.00"}})  # hard cap per order
+
     def test_kill_switch_blocks_buys_but_not_the_stop_loss(self):
         from revx_bot.live import LiveAccount, step
         acct, client = LiveAccount.load(self.path, "ETH-EUR", 50), FakeClient({"EUR": 20, "ETH": 1})
