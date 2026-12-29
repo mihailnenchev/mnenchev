@@ -31,7 +31,7 @@ python3 -m unittest discover -s tests
 а текущият отчет е в issue „Crypto paper bot“: стойност, резултат срещу просто държане, позиция и последни сделки.
 
 ```bash
-python3 -m revx_bot paper --once --pair BTC-EUR --interval 1440 --stop-loss 0.10 --state state/BTC-EUR.json
+python3 -m revx_bot paper --once --pair BTC-EUR --interval 1440 --market-filter 100 --state state/BTC-EUR.json
 python3 -m revx_bot paper-report state/*.json
 ```
 
