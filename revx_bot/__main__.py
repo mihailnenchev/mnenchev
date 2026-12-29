@@ -99,7 +99,7 @@ def cmd_live_check(a):
     from .live import Client
     client = Client.from_env()
     held = {k: v for k, v in client.balances().items() if v}
-    print("Signed request accepted. Available balances:", held or "none")
+    print("Signed request accepted." + ("" if a.quiet else f" Available balances: {held or 'none'}"))
 
 
 def cmd_live(a):
@@ -217,6 +217,7 @@ def main():
     s.add_argument("states", nargs="+")
     s = sub.add_parser("live-check", help="read-only test of the Revolut X API key (no orders)")
     s.set_defaults(fn=cmd_live_check)
+    s.add_argument("--quiet", action="store_true", help="do not print balances (for public logs)")
     s = sub.add_parser("live", help="one real-money decision on Revolut X; a dry run unless --confirm-real-money")
     s.set_defaults(fn=cmd_live)
     s.add_argument("--pair", default="BTC-EUR")
