@@ -167,12 +167,15 @@ def cmd_live_check(a):
 
 
 def cmd_live(a):
-    from .live import Client, LiveAccount, step as live_step
+    from .live import Client, LiveAccount, step as live_step, too_early
     acct = LiveAccount.load(a.state, a.pair, a.budget)
     closes = [c["close"] for c in fetch_candles(a.pair, a.interval)[:-1]]
     bid, _ = fetch_best_bid_ask(a.pair)
     halted = os.environ.get("REVX_HALT", "") not in ("", "0") or os.path.exists(a.state + ".halt")
-    mode = f"{'REAL ORDERS' if a.confirm_real_money else 'dry run'}{', HALTED' if halted else ''}"
+    waiting = too_early(a.not_before, dt.datetime.now(dt.UTC).date().isoformat())
+    mode = (f"{'REAL ORDERS' if a.confirm_real_money else 'dry run'}{', HALTED' if halted else ''}"
+            f"{', no buys before ' + a.not_before if waiting else ''}")
+    halted = halted or waiting
     print(f"LIVE {a.pair} {mode}" if a.quiet else
           f"LIVE {a.pair} budget {acct.budget:.2f} EUR, cash {acct.cash:.2f}, qty {acct.qty:.8f}, {mode}")
     sig = decide(a, closes)
@@ -375,6 +378,7 @@ def main():
     s.add_argument("--stop-loss", type=float, default=0.0)
     s.add_argument("--market-filter", type=int, default=100, help="only buy while BTC is above its N-candle average (0 = off)")
     s.add_argument("--state", default="live_state.json")
+    s.add_argument("--not-before", default="", metavar="YYYY-MM-DD", help="send no buy orders before this UTC date")
     s.add_argument("--confirm-real-money", action="store_true", help="actually send orders")
     s.add_argument("--quiet", action="store_true", help="leave amounts out of the output (for public logs)")
     s = sub.add_parser("live-report", help="public scoreboard of live state files (named PAIR.json) as Markdown, no amounts")

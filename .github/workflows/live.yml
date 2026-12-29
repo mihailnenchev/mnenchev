@@ -29,7 +29,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      ACCOUNTS: "BTC-EUR:50 ETH-EUR:50 SOL-EUR:50 XRP-EUR:50" # pair:budget in EUR; the total is what the bot may use
+      # pair:budget in EUR[:market filter, default 100; 0 = off[:no buys before this UTC date]]. The total is what the bot may use.
+      # HYPE is the high-risk slot: it follows its own trend only, and waits for the token unlock reported for 29 Dec to pass.
+      ACCOUNTS: "BTC-EUR:50 ETH-EUR:50 SOL-EUR:50 XRP-EUR:50 HYPE-EUR:25:0:2027-01-02"
       REVX_API_KEY: ${{ secrets.REVX_API_KEY }}
       REVX_PRIVATE_KEY: ${{ secrets.REVX_PRIVATE_KEY }}
       REVX_HALT: ${{ vars.REVX_HALT }}
@@ -58,9 +60,9 @@ jobs:
           status=0
           : > events.md
           for item in $ACCOUNTS; do
-            pair="${item%%:*}"; budget="${item##*:}"
-            out=$(python3 -m revx_bot live --pair "$pair" --budget "$budget" --interval 1440 --market-filter 100 \
-              --state "state/$pair.json" --quiet $flag) || status=1
+            IFS=: read -r pair budget filter from <<< "$item"
+            out=$(python3 -m revx_bot live --pair "$pair" --budget "$budget" --interval 1440 --market-filter "${filter:-100}" \
+              --not-before "${from:-}" --state "state/$pair.json" --quiet $flag) || status=1
             echo "$out"
             echo "$out" | grep -E "^REAL ORDER|order settled" | sed "s/^/- **$pair**: /" >> events.md || true
             sleep 3

@@ -371,6 +371,17 @@ class LiveTest(unittest.TestCase):
         step(acct, client, self.path, "buy", 75.0, 0, confirm=True, today="2026-01-20")
         self.assertEqual(client.sent[-1]["order_configuration"], {"market": {"quote_size": "200.00"}})  # hard cap per order
 
+    def test_buys_wait_for_the_start_date(self):
+        from revx_bot.live import LiveAccount, step, too_early
+        self.assertEqual([too_early("2027-01-02", d) for d in ("2026-12-29", "2027-01-01", "2027-01-02", "2027-02-01")],
+                         [True, True, False, False])
+        self.assertFalse(too_early("", "2026-12-29"))
+        acct, client = LiveAccount.load(self.path, "HYPE-EUR", 25), FakeClient({"EUR": 500, "HYPE": 0})
+        self.assertIn("hold", step(acct, client, self.path, "buy", 60.0, 0, confirm=True, halted=too_early("2027-01-02", "2026-12-30")))
+        self.assertEqual(client.sent, [])
+        self.assertIn("REAL ORDER buy", step(acct, client, self.path, "buy", 60.0, 0, confirm=True, halted=too_early("2027-01-02", "2027-01-02")))
+        self.assertEqual(client.sent[0]["order_configuration"], {"market": {"quote_size": "25.00"}})
+
     def test_kill_switch_blocks_buys_but_not_the_stop_loss(self):
         from revx_bot.live import LiveAccount, step
         acct, client = LiveAccount.load(self.path, "ETH-EUR", 50), FakeClient({"EUR": 20, "ETH": 1})
