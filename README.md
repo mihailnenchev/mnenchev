@@ -26,7 +26,7 @@ python3 -m unittest discover -s tests
 
 ### Автоматична симулация в GitHub
 
-`.github/workflows/crypto.yml` пуска робота сам на всеки час за BTC-EUR и ETH-EUR с по 1000 виртуални EUR:
+`.github/workflows/crypto.yml` пуска робота сам на всеки час за BTC-EUR, ETH-EUR, SOL-EUR и XRP-EUR с по 1000 виртуални EUR:
 дневни свещи, SMA 20/50, пазарен филтър BTC > SMA100. Състоянието се пази в клона `bot-state` (по един JSON файл на двойка),
 а текущият отчет е в issue „Crypto paper bot“: стойност, резултат срещу просто държане, позиция и последни сделки.
 
@@ -75,7 +75,7 @@ python3 -m revx_bot live --pair BTC-EUR --budget 200 --confirm-real-money
 
 **По график в GitHub:** `.github/workflows/live.yml`. Пусканията по график не правят нищо, докато променливата на
 репото `REVX_LIVE` не е `on` (Settings → Secrets and variables → Actions → Variables); `REVX_HALT=1` спира новите
-покупки. Бюджетът е 100 EUR за BTC-EUR и 100 EUR за ETH-EUR. Ръчно пускане (Actions → Crypto live bot → Run workflow)
+покупки. Бюджетът е по 50 EUR за BTC-EUR, ETH-EUR, SOL-EUR и XRP-EUR (четирите двойки с оборот над 1 млн. EUR на ден в Revolut X). Ръчно пускане (Actions → Crypto live bot → Run workflow)
 има три режима: `dry-run` (без поръчки), `real` (едно реално решение) и `test-trade` (купува BTC за 5 EUR и веднага
 го продава, за да се провери целият път на поръчката). Репото е публично, затова дневниците не съдържат суми, а
 състоянието се пази криптирано в клона `live-state`.
