@@ -24,6 +24,19 @@ python3 -m unittest discover -s tests
 Допускания: такса 0.09% на сделка (taker), в backtest-а и 0.03% влошаване на цената заради спреда.
 Резултат от минали данни не гарантира бъдеща печалба.
 
+### Автоматична симулация в GitHub
+
+`.github/workflows/crypto.yml` пуска робота сам на всеки час за BTC-EUR и ETH-EUR с по 1000 виртуални EUR:
+дневни свещи, SMA 20/50, stop-loss 10%. Състоянието се пази в клона `bot-state` (по един JSON файл на двойка),
+а текущият отчет е в issue „Crypto paper bot“: стойност, резултат срещу просто държане, позиция и последни сделки.
+
+```bash
+python3 -m revx_bot paper --once --pair BTC-EUR --interval 1440 --stop-loss 0.10 --state state/BTC-EUR.json
+python3 -m revx_bot paper-report state/*.json
+```
+
+Към борсата не се изпращат поръчки и не се ползва API ключ. За да започне симулацията отначало, изтрий клона `bot-state`.
+
 ## Сигнали за акции (ръчно изпълнение, напр. в Revolut)
 
 Revolut няма API за акции, затова роботът само казва какво да направиш, а сделката пускаш ръчно.

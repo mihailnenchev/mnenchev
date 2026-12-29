@@ -1,5 +1,7 @@
 """Public (no API key) market data from the Revolut X crypto exchange."""
 import json
+import time
+import urllib.error
 import urllib.request
 
 BASE = "https://revx.revolut.com/api/1.0/public"
@@ -8,8 +10,15 @@ INTERVALS = (1, 5, 15, 30, 60, 240, 1440, 2880, 5760, 10080, 20160, 40320)  # mi
 
 def _get(path):
     req = urllib.request.Request(f"{BASE}/{path}", headers={"Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        return json.load(resp)["data"]
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                return json.load(resp)["data"]
+        except urllib.error.HTTPError as e:
+            if e.code != 429 or attempt == 3:
+                raise
+            wait = e.headers.get("Retry-After", "")
+            time.sleep(min(int(wait) if wait.isdigit() else 5 * (attempt + 1), 60))  # rate limited: back off
 
 
 def fetch_candles(pair, interval):

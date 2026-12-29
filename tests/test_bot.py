@@ -5,6 +5,7 @@ from revx_bot.paper import PaperAccount
 import datetime as dt
 
 from revx_bot.rotation import WINDOW, backtest_rotation, decide, make_score, momentum, stats
+from revx_bot.__main__ import paper_report
 from revx_bot.page import render
 from revx_bot.scan import analyse, report, view
 from revx_bot.stocks import action, parse_chart, regime
@@ -162,6 +163,23 @@ class Tests(unittest.TestCase):
         self.assertEqual(on["trades"], 1)
         part = backtest_rotation(days, data, ["UP"], start=220, end=240, **kw)
         self.assertEqual((part["curve"][0][0], part["curve"][-1][0], len(part["curve"])), (days[220], days[239], 20))
+
+    def test_paper_report_and_state_roundtrip(self):
+        import os, tempfile
+        a = PaperAccount(cash=1000, fee_rate=0.001, pair="BTC-EUR", started="2026-01-01T00:00:00+00:00",
+                         start_price=100.0, start_cash=1000.0)
+        a.buy_all(100.0, "2026-01-02T10:00:00+00:00")
+        a.last_price, a.last_signal = 110.0, "buy"
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "s.json")
+            a.save(path)
+            b = PaperAccount.load(path)
+        self.assertEqual((b.pair, b.start_price, len(b.trades)), ("BTC-EUR", 100.0, 1))
+        text = paper_report([b, PaperAccount()], "now")
+        self.assertIn("| BTC-EUR | 1098.90 EUR | +9.89% | +10.00% |", text)
+        self.assertIn("| 2026-01-02 10:00 | BTC-EUR | КУПИ | 100.00 |", text)
+        self.assertEqual(text.count("| BTC-EUR |"), 2)  # the never-started account is not listed
+        self.assertIn("Още няма сделки.", paper_report([PaperAccount()], "now"))
 
 
 if __name__ == "__main__":
