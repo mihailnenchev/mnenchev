@@ -182,6 +182,11 @@ class LiveAccount:
         return self.qty > 0 and stop_loss > 0 and price <= self.entry_price * (1 - stop_loss)
 
 
+def too_early(not_before, today):
+    """True while buys are still held back for a pair that starts on a later date (ISO dates compare as text)."""
+    return bool(not_before) and today < not_before
+
+
 def plan(acct, sig, bid, stop_loss, available, today, halted=False):
     """Decide the next order. Returns (order body or None, reason). Pure: no network, no state change."""
     base, quote = acct.pair.split("-")
