@@ -240,7 +240,16 @@ class LiveTest(unittest.TestCase):
             self.assertEqual(sign(msg, pasted), sign(msg, key))  # Ed25519 is deterministic
         with open(d + "/p.pem") as f:
             public = f.read()
-        for bad, text in ((public, "public key"), (lines[1][:40], "wrong length"), ("not a key!", "not PEM")):
+        from revx_bot.live import Client
+        api = "A1" * 32
+        self.assertEqual(Client.from_env({"REVX_API_KEY": api + "\n", "REVX_PRIVATE_KEY": key}).api_key, api)
+        for env, text in (({"REVX_API_KEY": key, "REVX_PRIVATE_KEY": key}, "REVX_API_KEY must be"),
+                          ({"REVX_API_KEY": api, "REVX_PRIVATE_KEY": api}, "looks like the API key")):
+            with self.assertRaises(LiveError) as err:
+                Client.from_env(env)
+            self.assertIn(text, str(err.exception))
+        for bad, text in ((public, "public key"), (lines[1][:40], "wrong length"), ("not a key!", "not PEM"),
+                          (api, "looks like the API key")):
             with self.assertRaises(LiveError) as err:
                 sign(msg, bad)
             self.assertIn(text, str(err.exception))
