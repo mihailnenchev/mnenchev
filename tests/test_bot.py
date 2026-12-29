@@ -391,6 +391,28 @@ class LiveTest(unittest.TestCase):
         self.assertIn("stop-loss", step(acct, client, self.path, None, 89.0, 0.1, confirm=True, halted=True))
         self.assertEqual(client.sent[0]["side"], "sell")
 
+    def test_after_a_stop_loss_it_waits_for_a_fresh_signal(self):
+        from revx_bot.live import LiveAccount, step
+        acct, client = LiveAccount.load(self.path, "HYPE-EUR", 25), FakeClient({"EUR": 25, "HYPE": 1}, price=84.0)
+        acct.qty, acct.entry_price, acct.cash = 0.25, 100.0, 0.0
+        self.assertIn("stop-loss", step(acct, client, self.path, "buy", 84.0, 0.15, confirm=True, today="2027-01-01"))
+        self.assertTrue(LiveAccount.load(self.path, "HYPE-EUR", 25).stopped_out)  # survives a restart
+        # the same buy signal is still on the next day: no new buy
+        self.assertIn("fresh signal", step(acct, client, self.path, "buy", 84.0, 0.15, confirm=True, today="2027-01-02"))
+        self.assertEqual(len(client.sent), 1)
+        # the trend turns down, then up again: now it may buy
+        self.assertIn("hold", step(acct, client, self.path, "sell", 80.0, 0.15, confirm=True, today="2027-01-03"))
+        self.assertFalse(acct.stopped_out)
+        self.assertIn("REAL ORDER buy", step(acct, client, self.path, "buy", 84.0, 0.15, confirm=True, today="2027-01-04"))
+
+    def test_a_signal_sale_does_not_block_the_next_buy(self):
+        from revx_bot.live import LiveAccount, step
+        acct, client = LiveAccount.load(self.path, "ETH-EUR", 50), FakeClient({"EUR": 50, "ETH": 1})
+        acct.qty, acct.entry_price, acct.cash = 0.2, 100.0, 0.0
+        self.assertIn("REAL ORDER sell", step(acct, client, self.path, "sell", 100.0, 0.15, confirm=True, today="2027-01-01"))
+        self.assertFalse(acct.stopped_out)
+        self.assertIn("REAL ORDER buy", step(acct, client, self.path, "buy", 100.0, 0.15, confirm=True, today="2027-01-02"))
+
     def test_buy_fee_in_coins_leaves_no_phantom_position(self):
         # Seen in the first real 5 EUR trade: filled 0.00011015 BTC, fee 1e-07 BTC, only 0.00011005 sellable.
         from revx_bot.live import LiveAccount, step
