@@ -202,7 +202,7 @@ class FakeClient:
     """Stands in for the exchange: fills every market order completely at `price`."""
 
     def __init__(self, available, price=100.0, status="filled"):
-        self.available, self.price, self.status, self.sent = available, price, status, []
+        self.available, self.price, self.status, self.sent, self.coin_fee = available, price, status, [], 0.0
 
     def balances(self):
         return dict(self.available)
@@ -216,8 +216,11 @@ class FakeClient:
         body = next(b for b in self.sent if venue_order_id.endswith(b["client_order_id"]))
         size = body["order_configuration"]["market"]
         amount = float(size["quote_size"]) if "quote_size" in size else float(size["base_size"]) * self.price
+        fee = {"total_fee": "0.10", "fee_currency": "EUR"}
+        if self.coin_fee and body["side"] == "buy":  # what the real exchange does: the buy fee comes out of the coins
+            fee = {"total_fee": str(self.coin_fee), "fee_currency": body["symbol"].split("-")[0]}
         return {"status": self.status, "side": body["side"], "filled_quantity": str(amount / self.price),
-                "filled_amount": str(amount), "average_fill_price": str(self.price), "total_fee": "0.10", "fee_currency": "EUR"}
+                "filled_amount": str(amount), "average_fill_price": str(self.price), **fee}
 
 
 class LiveTest(unittest.TestCase):
@@ -333,6 +336,19 @@ class LiveTest(unittest.TestCase):
         acct.qty, acct.entry_price = 0.2, 100.0
         self.assertIn("stop-loss", step(acct, client, self.path, None, 89.0, 0.1, confirm=True, halted=True))
         self.assertEqual(client.sent[0]["side"], "sell")
+
+    def test_buy_fee_in_coins_leaves_no_phantom_position(self):
+        # Seen in the first real 5 EUR trade: filled 0.00011015 BTC, fee 1e-07 BTC, only 0.00011005 sellable.
+        from revx_bot.live import LiveAccount, step
+        acct, client = LiveAccount.load(self.path, "BTC-EUR", 100), FakeClient({"EUR": 100, "BTC": 0})
+        client.coin_fee = 0.001
+        step(acct, client, self.path, "buy", 100.0, 0, confirm=True, today="2026-01-01")
+        self.assertAlmostEqual(acct.qty, 0.999)
+        client.available["BTC"] = 0.99  # the exchange rounds: slightly less than we hold is sellable
+        step(acct, client, self.path, "sell", 100.0, 0, confirm=True, today="2026-01-05")
+        self.assertEqual((acct.qty, acct.entry_price), (0.0, 0.0))  # 0.009 coins = 0.90 EUR of dust is written off
+        client.available["EUR"] = 98.9
+        self.assertIn("REAL ORDER buy", step(acct, client, self.path, "buy", 100.0, 0, confirm=True, today="2026-01-09"))
 
     def test_small_balance_and_pending_order_replay(self):
         from revx_bot.live import LiveAccount, LiveError, step

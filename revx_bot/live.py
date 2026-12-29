@@ -210,18 +210,23 @@ def settle(acct, client, state_path, reason, polls=10, delay=2.0):
     else:
         raise LiveError(f"order {placed['venue_order_id']} still {order.get('status')}; it stays pending and is checked on the next run")
     qty, amount = float(order.get("filled_quantity") or 0), float(order.get("filled_amount") or 0)
-    fee = float(order.get("total_fee") or 0)
+    fee, fee_ccy = float(order.get("total_fee") or 0), order.get("fee_currency", "")
+    base, quote = acct.pair.split("-")
     if qty > 0:
         price = float(order.get("average_fill_price") or 0) or amount / qty
         if body["side"] == "buy":
-            acct.cash = max(acct.cash - amount - (fee if order.get("fee_currency") == acct.pair.split("-")[1] else 0), 0.0)
-            acct.qty, acct.entry_price, acct.last_buy_day = acct.qty + qty, price, acct.pending["day"]
+            # Revolut X takes the fee of a buy out of the coins received, so we hold less than was filled.
+            acct.cash = max(acct.cash - amount - (fee if fee_ccy == quote else 0), 0.0)
+            acct.qty += qty - (fee if fee_ccy == base else 0)
+            acct.entry_price, acct.last_buy_day = price, acct.pending["day"]
         else:
-            acct.cash += amount - (fee if order.get("fee_currency") == acct.pair.split("-")[1] else 0)
+            acct.cash += amount - (fee if fee_ccy == quote else 0)
             acct.qty = max(acct.qty - qty, 0.0)
+            if acct.qty * price < MIN_ORDER_EUR:  # dust too small to sell: the position is closed
+                acct.qty = 0.0
             acct.entry_price = acct.entry_price if acct.qty > 0 else 0.0
         acct.trades.append({"when": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"), "side": body["side"], "price": price,
-                            "qty": qty, "amount": amount, "fee": fee, "fee_currency": order.get("fee_currency", ""),
+                            "qty": qty, "amount": amount, "fee": fee, "fee_currency": fee_ccy,
                             "reason": reason, "order": placed["venue_order_id"], "status": order["status"]})
     acct.pending = {}
     acct.save(state_path)
