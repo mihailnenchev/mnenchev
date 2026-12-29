@@ -350,6 +350,24 @@ class LiveTest(unittest.TestCase):
         client.available["EUR"] = 98.9
         self.assertIn("REAL ORDER buy", step(acct, client, self.path, "buy", 100.0, 0, confirm=True, today="2026-01-09"))
 
+    def test_live_report_shows_percentages_and_no_amounts(self):
+        from revx_bot.__main__ import live_report
+        from revx_bot.live import LiveAccount, step
+        acct, client = LiveAccount.load(self.path, "BTC-EUR", 77), FakeClient({"EUR": 500, "BTC": 0})
+        acct.mark("2026-01-01T00:00:00+00:00", 100.0, "buy")
+        step(acct, client, self.path, "buy", 100.0, 0, confirm=True, today="2026-01-01")
+        acct.mark("2026-02-01T00:00:00+00:00", 110.0, "buy")
+        idle = LiveAccount(pair="ETH-EUR", budget=77, cash=77)
+        idle.mark("2026-01-01T00:00:00+00:00", 50.0, "sell")
+        idle.mark("2026-02-01T00:00:00+00:00", 40.0, "sell")
+        text = live_report([acct, idle], "now")
+        self.assertIn("| BTC-EUR | +10.00% | +10.00% | държи (вход 100) | buy | 1 |", text)
+        self.assertIn("| ETH-EUR | +0.00% | -20.00% | в кеш | sell | 0 |", text)
+        self.assertIn("| **Общо** | **+5.00%** | **-5.00%** |", text)
+        self.assertIn("| BTC-EUR | КУПИ | 100 | сигнал |", text)
+        for secret in ("77", "0.769", "76.9", "84.5"):  # budget, quantity, amount, equity
+            self.assertNotIn(secret, text)
+
     def test_small_balance_and_pending_order_replay(self):
         from revx_bot.live import LiveAccount, LiveError, step
         acct, client = LiveAccount.load(self.path, "BTC-EUR", 200), FakeClient({"EUR": 0.5})
