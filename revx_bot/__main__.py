@@ -2,6 +2,7 @@
 import argparse
 import os
 import datetime as dt
+import sys
 import time
 
 from .api import INTERVALS, fetch_best_bid_ask, fetch_candles
@@ -119,23 +120,42 @@ def cmd_paper_report(a):
 
 
 def cmd_strongest(a):
-    """One check of the "strongest coins" paper portfolios; prints their Markdown report."""
-    from .strongest import Portfolio, report, targets
-    closes, bids, asks = {}, {}, {}
-    for pair in a.pairs:
-        closes[pair] = [c["close"] for c in fetch_candles(pair, a.interval)[:-1]]
-        bids[pair], asks[pair] = fetch_best_bid_ask(pair)
+    """One check of the "strongest coins" paper portfolios; prints the Markdown report of every portfolio in the folder."""
+    import glob
+    from .api import fetch_pairs
+    from .strongest import Portfolio, most_traded, report, targets
+    candles = {}
+    for pair in (fetch_pairs("EUR") if a.all_eur else a.pairs):
+        try:
+            candles[pair] = fetch_candles(pair, a.interval)[:-1]  # the last candle is still forming
+        except (OSError, KeyError, ValueError) as e:
+            if not a.all_eur:
+                raise SystemExit(f"network error: {e}")
+            print(f"skipped {pair}: {e}", file=sys.stderr)  # one broken pair must not stop the scan
         time.sleep(1)
-    market = closes[MARKET] if MARKET in closes else [c["close"] for c in fetch_candles(MARKET, a.interval)[:-1]]
-    now, done = dt.datetime.now(dt.UTC).isoformat(timespec="seconds"), []
+    market = [c["close"] for c in candles[MARKET]] if MARKET in candles else [c["close"] for c in fetch_candles(MARKET, a.interval)[:-1]]
+    now = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
     for variant in a.variants:
         top, lookback = (int(x) for x in variant.split(":"))
-        path = os.path.join(a.state_dir, f"top{top}-{lookback}.json")
-        f = Portfolio.load(path, top=top, lookback=lookback, cash=a.cash, fee_rate=a.fee)
-        f.step(targets(closes, market, top, lookback, a.fast, a.slow, a.market_filter), bids, asks, now)
+        name, label = f"top{top}-{lookback}", ""
+        followed = list(candles)
+        if a.all_eur:
+            followed = most_traded(candles, a.all_eur, max(a.slow, a.market_filter, lookback))
+            name = f"wide{a.all_eur}-{name}"
+            label = f"От {a.all_eur}-те най-търгувани: най-силните {top} ({lookback} дни)"
+        path = os.path.join(a.state_dir, name + ".json")
+        f = Portfolio.load(path, top=top, lookback=lookback, cash=a.cash, fee_rate=a.fee, label=label)
+        want = targets({p: [c["close"] for c in candles[p]] for p in followed}, market, top, lookback, a.fast, a.slow, a.market_filter)
+        lost = [p for p in f.qty if p not in candles]  # no price today: keep it rather than sell blind
+        bids = {p: candles[p][-1]["close"] for p in followed} | {p: f.last_prices[p] for p in lost}
+        asks = dict(bids)
+        for p in set(want) | (set(f.qty) - set(lost)):  # real order-book prices where a trade can happen
+            bids[p], asks[p] = fetch_best_bid_ask(p)
+            time.sleep(1)
+        for action in f.step(want + lost, bids, asks, now):
+            print(f"{name}: {action}", file=sys.stderr)
         f.save(path)
-        done.append(f)
-    print(report(done))
+    print(report([Portfolio.load(p) for p in sorted(glob.glob(os.path.join(a.state_dir, "*.json")))]))
 
 
 def cmd_live_check(a):
@@ -331,7 +351,9 @@ def main():
     s.add_argument("states", nargs="+")
     s = sub.add_parser("strongest", help="paper portfolios that hold only the strongest coins (virtual money)")
     s.set_defaults(fn=cmd_strongest)
-    s.add_argument("--pairs", nargs="+", required=True)
+    s.add_argument("--pairs", nargs="+", default=[])
+    s.add_argument("--all-eur", type=int, default=0, metavar="N",
+                   help="follow every EUR pair on Revolut X and pick from the N most traded (instead of --pairs)")
     s.add_argument("--variants", nargs="+", default=["2:90"], help="TOP:LOOKBACK, e.g. 2:90 = strongest 2 by 90-candle gain")
     s.add_argument("--state-dir", default="state/strongest")
     s.add_argument("--interval", type=int, default=1440, choices=INTERVALS)

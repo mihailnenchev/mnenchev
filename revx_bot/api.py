@@ -8,12 +8,13 @@ BASE = "https://revx.revolut.com/api/1.0/public"
 INTERVALS = (1, 5, 15, 30, 60, 240, 1440, 2880, 5760, 10080, 20160, 40320)  # minutes
 
 
-def _get(path):
+def _get(path, key="data"):
     req = urllib.request.Request(f"{BASE}/{path}", headers={"Accept": "application/json"})
     for attempt in range(4):
         try:
             with urllib.request.urlopen(req, timeout=20) as resp:
-                return json.load(resp)["data"]
+                body = json.load(resp)
+                return body[key] if key else body
         except urllib.error.HTTPError as e:
             if e.code != 429 or attempt == 3:
                 raise
@@ -36,3 +37,13 @@ def fetch_best_bid_ask(pair):
     """(best bid, best ask) from the top of the order book."""
     book = _get(f"order-book/{pair}")
     return (max(float(b["p"]) for b in book["bids"]), min(float(a["p"]) for a in book["asks"]))
+
+
+STABLE = {"USDC", "USDT", "DAI", "EURC", "PYUSD", "USDS", "FDUSD", "TUSD"}  # pegged coins are not investments
+
+
+def fetch_pairs(quote="EUR"):
+    """Active pairs quoted in `quote`, as 'BASE-QUOTE', stablecoins left out."""
+    cfg = _get("configuration/pairs", key=None)
+    return sorted(f"{v['base']}-{v['quote']}" for v in cfg.values()
+                  if v["quote"] == quote and v.get("status") == "active" and v["base"] not in STABLE)

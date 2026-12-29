@@ -199,6 +199,11 @@ class Tests(unittest.TestCase):
         self.assertAlmostEqual(f.qty["A-EUR"], 499.0005 * 0.999 / 10)
         self.assertEqual(f.step([], px2, px2, "t3"), ["SELL C-EUR", "SELL A-EUR"])
         self.assertEqual(f.qty, {})
+        from revx_bot.strongest import most_traded
+        bars = lambda n, vol: [{"close": 10.0, "volume": vol}] * n
+        self.assertEqual(most_traded({"A": bars(120, 5), "B": bars(120, 9), "C": bars(120, 1), "NEW": bars(40, 99), "DEAD": bars(120, 0)},
+                                     2, history=100), ["B", "A"])  # too-young and untraded coins are left out
+        self.assertIn("| Широк | 1000.00 EUR |", report([Portfolio(label="Широк", started="t0", start_cash=1000.0)]))
         text = report([f, Portfolio()])
         self.assertIn("| Най-силните 2 (90 дни) | 1496.00 EUR | +49.60% | +25.00% | в кеш | 6 | t1 |", text)
 
