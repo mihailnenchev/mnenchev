@@ -9,6 +9,7 @@ on:
 permissions:
   contents: write # stores the simulation state on the bot-state branch
   issues: write
+  actions: read # to notice when the live bot has stopped running
 
 concurrency:
   group: crypto-paper-bot
@@ -58,3 +59,13 @@ jobs:
           else
             gh issue edit "$n" --repo "$GITHUB_REPOSITORY" --body-file report.md
           fi
+      - name: Watch the live bot
+        # The two bots run on different minutes and watch each other. Neither can notice GitHub stopping both.
+        if: vars.REVX_LIVE == 'on'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTIFY_DRY: ${{ github.event_name == 'pull_request' && '1' || '' }}
+        run: |
+          source .github/scripts/notify.sh
+          n=$(issue_number "Crypto live bot"); n=${n:-0}
+          watch_other "$n" live.yml "Реалният робот" 8 || echo "watchdog check failed"

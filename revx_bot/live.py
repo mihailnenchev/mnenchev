@@ -148,6 +148,17 @@ class LiveAccount:
     last_buy_day: str = ""
     pending: dict = field(default_factory=dict)  # order sent but outcome not yet recorded
     trades: list = field(default_factory=list)
+    started: str = ""  # first real run: the yardstick for "what if I had simply bought and held"
+    start_price: float = 0.0
+    last_check: str = ""
+    last_price: float = 0.0
+    last_signal: str = ""
+
+    def mark(self, now, price, sig):
+        """Remember what this run saw, for the public report."""
+        if not self.started:
+            self.started, self.start_price = now, price
+        self.last_check, self.last_price, self.last_signal = now, price, sig or ""
 
     def save(self, path):
         tmp = path + ".tmp"

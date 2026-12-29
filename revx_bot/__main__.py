@@ -135,9 +135,49 @@ def cmd_live(a):
     mode = f"{'REAL ORDERS' if a.confirm_real_money else 'dry run'}{', HALTED' if halted else ''}"
     print(f"LIVE {a.pair} {mode}" if a.quiet else
           f"LIVE {a.pair} budget {acct.budget:.2f} EUR, cash {acct.cash:.2f}, qty {acct.qty:.8f}, {mode}")
-    line = live_step(acct, Client.from_env(), a.state, decide(a, closes), bid, a.stop_loss,
-                     confirm=a.confirm_real_money, halted=halted)
+    sig = decide(a, closes)
+    try:
+        line = live_step(acct, Client.from_env(), a.state, sig, bid, a.stop_loss,
+                         confirm=a.confirm_real_money, halted=halted)
+    finally:
+        if a.confirm_real_money:  # dry runs leave no trace
+            acct.mark(dt.datetime.now(dt.UTC).isoformat(timespec="seconds"), bid, sig)
+            acct.save(a.state)
     print(line.public if a.quiet else line)
+
+
+def live_report(accounts, when):
+    """Markdown scoreboard of the real-money accounts (Bulgarian). Percentages and prices only, never amounts."""
+    out = [f"## Крипто робот с реални пари: {when}", "",
+           "Резултатът е спрямо бюджета на всяка двойка; „Само държане“ е какво би станало, ако монетата беше "
+           "купена при старта и просто държана. Суми не се показват, защото страницата е публична.", "",
+           "| Двойка | Робот | Само държане | Позиция | Сигнал | Сделки | Последна проверка (UTC) | Старт |",
+           "|---|---|---|---|---|---|---|---|"]
+    live = [a for a in accounts if a.started and a.start_price]
+    for a in live:
+        pos = f"държи (вход {a.entry_price:.4g})" if a.qty else "в кеш"
+        out.append(f"| {a.pair} | {(a.cash + a.qty * a.last_price) / a.budget - 1:+.2%} | {a.last_price / a.start_price - 1:+.2%} | "
+                   f"{pos} | {a.last_signal or '-'} | {len(a.trades)} | {a.last_check[:16].replace('T', ' ')} | {a.started[:10]} |")
+    if live:
+        total = sum(a.budget for a in live)
+        out.append(f"| **Общо** | **{sum(a.cash + a.qty * a.last_price for a in live) / total - 1:+.2%}** | "
+                   f"**{sum(a.budget * a.last_price / a.start_price for a in live) / total - 1:+.2%}** | | | "
+                   f"{sum(len(a.trades) for a in live)} | | |")
+    trades = sorted(((t, a.pair) for a in accounts for t in a.trades), key=lambda x: x[0]["when"], reverse=True)[:15]
+    out += ["", "### Последни сделки", ""]
+    if trades:
+        out += ["| Кога (UTC) | Двойка | Действие | Цена | Причина |", "|---|---|---|---|---|"]
+        out += [f"| {t['when'][:16].replace('T', ' ')} | {p} | {'КУПИ' if t['side'] == 'buy' else 'ПРОДАЙ'} | {t['price']:.6g} | "
+                f"{t.get('reason', 'signal').replace('signal', 'сигнал')} |" for t, p in trades]
+    else:
+        out.append("Още няма сделки.")
+    return "\n".join(out)
+
+
+def cmd_live_report(a):
+    from .live import LiveAccount
+    accounts = [LiveAccount.load(p, os.path.basename(p)[:-5], 1.0) for p in a.states]
+    print(live_report(accounts, dt.datetime.now(dt.UTC).strftime("%Y-%m-%d %H:%M UTC")))
 
 
 def cmd_live_test(a):
@@ -284,6 +324,9 @@ def main():
     s.add_argument("--state", default="live_state.json")
     s.add_argument("--confirm-real-money", action="store_true", help="actually send orders")
     s.add_argument("--quiet", action="store_true", help="leave amounts out of the output (for public logs)")
+    s = sub.add_parser("live-report", help="public scoreboard of live state files (named PAIR.json) as Markdown, no amounts")
+    s.set_defaults(fn=cmd_live_report)
+    s.add_argument("states", nargs="+")
     s = sub.add_parser("live-test", help="tiny real round trip (buy, then sell) to prove the order path")
     s.set_defaults(fn=cmd_live_test)
     s.add_argument("--pair", default="BTC-EUR")
