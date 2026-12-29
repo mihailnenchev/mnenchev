@@ -11,6 +11,13 @@ class PaperAccount:
     entry_price: float = 0.0
     fee_rate: float = 0.0009  # Revolut X taker fee as listed on its product page
     trades: list = field(default_factory=list)
+    pair: str = ""
+    started: str = ""  # when the simulation began, and at what price: the buy-and-hold yardstick
+    start_price: float = 0.0
+    start_cash: float = 0.0
+    last_check: str = ""
+    last_price: float = 0.0
+    last_signal: str = ""
 
     def buy_all(self, price, when):
         if self.cash <= 0:

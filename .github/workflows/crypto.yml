@@ -1,0 +1,60 @@
+name: Crypto paper bot
+
+on:
+  schedule:
+    - cron: "7 * * * *" # hourly; GitHub may delay or skip runs, daily candles tolerate that
+  workflow_dispatch:
+  pull_request:
+
+permissions:
+  contents: write # stores the simulation state on the bot-state branch
+  issues: write
+
+concurrency:
+  group: crypto-paper-bot
+  cancel-in-progress: false
+
+jobs:
+  paper:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PAIRS: BTC-EUR ETH-EUR
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore state
+        run: |
+          mkdir -p state
+          if git fetch -q origin bot-state 2>/dev/null; then git archive FETCH_HEAD | tar -x -C state; fi
+          ls -la state
+      - name: Trade (virtual money only)
+        run: |
+          for pair in $PAIRS; do
+            python3 -m revx_bot paper --once --pair "$pair" --interval 1440 --stop-loss 0.10 --state "state/$pair.json"
+            sleep 3
+          done
+          python3 -m revx_bot paper-report state/*.json > report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Save state
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd state
+          git init -q -b bot-state
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Paper bot state $(date -u +%FT%TZ)"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" bot-state
+      - name: Publish to the "Crypto paper bot" issue
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search 'in:title "Crypto paper bot"' \
+                --json number,title --jq '[.[] | select(.title == "Crypto paper bot")][0].number // empty')
+          if [ -z "$n" ]; then
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "Crypto paper bot" --body-file report.md
+          else
+            gh issue edit "$n" --repo "$GITHUB_REPOSITORY" --body-file report.md
+          fi

@@ -36,6 +36,9 @@ def step(a, acct):
     bid, ask = fetch_best_bid_ask(a.pair)
     now = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
     sig, action = signal(closes, a.fast, a.slow), "hold"
+    if not acct.started:
+        acct.started, acct.start_price, acct.start_cash, acct.pair = now, ask, acct.cash, a.pair
+    acct.last_check, acct.last_price, acct.last_signal = now, bid, sig or ""
     if acct.stop_hit(bid, a.stop_loss):
         acct.sell_all(bid, now, "stop-loss")
         action = "SELL (stop-loss)"
@@ -54,10 +57,41 @@ def cmd_paper(a):
         try:
             print(step(a, acct), flush=True)
         except OSError as e:  # network hiccup: keep the loop alive
+            if a.once:
+                raise SystemExit(f"network error: {e}")
             print(f"network error, retrying next tick: {e}", flush=True)
         if a.once:
             break
         time.sleep(a.poll)
+
+
+def paper_report(accounts, when):
+    """Markdown status of paper accounts (Bulgarian): value, position, result vs simply holding, trades."""
+    out = [f"## Крипто робот: симулация {when}", "",
+           "Виртуални пари. Цените са реални, от Revolut X; към борсата не се изпращат поръчки.", "",
+           "| Двойка | Стойност | Резултат | Само държане | Позиция | Сигнал | Сделки | Такси | Старт |",
+           "|---|---|---|---|---|---|---|---|---|"]
+    for a in accounts:
+        if not a.started:
+            continue
+        eq = a.equity(a.last_price)
+        pos = f"{a.qty:.6f} (вход {a.entry_price:.2f})" if a.qty else "в кеш"
+        out.append(f"| {a.pair} | {eq:.2f} EUR | {eq / a.start_cash - 1:+.2%} | {a.last_price / a.start_price - 1:+.2%} | {pos} | "
+                   f"{a.last_signal or '-'} | {len(a.trades)} | {sum(t['fee'] for t in a.trades):.2f} EUR | {a.started[:10]} |")
+    trades = sorted(((t, a.pair) for a in accounts for t in a.trades), key=lambda x: x[0]["when"], reverse=True)[:15]
+    out += ["", "### Последни сделки", ""]
+    if trades:
+        out += ["| Кога (UTC) | Двойка | Действие | Цена | Количество | Причина |", "|---|---|---|---|---|---|"]
+        out += [f"| {t['when'][:16].replace('T', ' ')} | {p} | {'КУПИ' if t['side'] == 'buy' else 'ПРОДАЙ'} | {t['price']:.2f} | "
+                f"{t['qty']:.6f} | {t.get('reason', 'сигнал').replace('signal', 'сигнал')} |" for t, p in trades]
+    else:
+        out.append("Още няма сделки.")
+    return "\n".join(out)
+
+
+def cmd_paper_report(a):
+    accounts = [PaperAccount.load(p) for p in a.states]
+    print(paper_report(accounts, dt.datetime.now(dt.UTC).strftime("%Y-%m-%d %H:%M UTC")))
 
 
 def cmd_signals(a):
@@ -158,6 +192,9 @@ def main():
         s.add_argument("--fee", type=float, default=0.0009)
         s.add_argument("--stop-loss", type=float, default=0.0, help="e.g. 0.05 = sell 5%% below entry")
     sub.choices["backtest"].add_argument("--slippage", type=float, default=0.0003)
+    s = sub.add_parser("paper-report", help="status of paper-trading state files as Markdown")
+    s.set_defaults(fn=cmd_paper_report)
+    s.add_argument("states", nargs="+")
     s = sub.add_parser("signals", help="daily stock signals to execute by hand")
     s.set_defaults(fn=cmd_signals)
     s.add_argument("symbols", nargs="+", help="Yahoo Finance tickers, e.g. AAPL MSFT")
@@ -197,7 +234,7 @@ def main():
     s.add_argument("--start", help="first decision day, YYYY-MM-DD")
     s.add_argument("--end", help="last day, YYYY-MM-DD")
     a = p.parse_args()
-    if a.fast >= a.slow:
+    if getattr(a, "fast", 0) >= getattr(a, "slow", 1):
         p.error("--fast must be smaller than --slow")
     a.fn(a)
 
