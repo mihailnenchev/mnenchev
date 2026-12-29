@@ -36,12 +36,27 @@ def signing_message(timestamp, method, path, query="", body=""):
     return f"{timestamp}{method}{path}{query}{body}"
 
 
+def normalize_key(text):
+    """Rebuild a clean PEM from a pasted key: tolerates lost line breaks, stray spaces and missing BEGIN/END lines."""
+    import re
+    if "PUBLIC KEY" in text:
+        raise LiveError("REVX_PRIVATE_KEY holds the public key; it must be the contents of private.pem")
+    if "ENCRYPTED" in text:
+        raise LiveError("the private key is password-protected; generate it without a password")
+    body = re.sub(r"-----[A-Z ]+-----|\s", "", text)
+    if not re.fullmatch(r"[A-Za-z0-9+/]+=*", body):
+        raise LiveError("the private key is not PEM text (unexpected characters); paste the whole private.pem")
+    if len(body) != 64:  # a PKCS#8 Ed25519 private key is always 48 bytes = 64 base64 characters
+        raise LiveError(f"the private key has the wrong length ({len(body)} base64 characters, expected 64); paste the whole private.pem")
+    return f"-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\n"
+
+
 def sign(message, key_pem):
     """Base64 Ed25519 signature made with the openssl CLI (Python's standard library has no Ed25519)."""
     with tempfile.TemporaryDirectory() as d:
         key, msg = os.path.join(d, "key.pem"), os.path.join(d, "msg")
         with open(os.open(key, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
-            f.write(key_pem)
+            f.write(normalize_key(key_pem))
         with open(msg, "w") as f:
             f.write(message)
         run = subprocess.run(["openssl", "pkeyutl", "-sign", "-inkey", key, "-rawin", "-in", msg], capture_output=True)
