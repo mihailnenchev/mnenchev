@@ -27,7 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      ACCOUNTS: "BTC-EUR:100 ETH-EUR:100" # pair:budget in EUR; the total is what the bot may use
+      ACCOUNTS: "BTC-EUR:50 ETH-EUR:50 SOL-EUR:50 XRP-EUR:50" # pair:budget in EUR; the total is what the bot may use
       REVX_API_KEY: ${{ secrets.REVX_API_KEY }}
       REVX_PRIVATE_KEY: ${{ secrets.REVX_PRIVATE_KEY }}
       REVX_HALT: ${{ vars.REVX_HALT }}

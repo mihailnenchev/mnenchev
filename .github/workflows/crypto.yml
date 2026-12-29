@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      PAIRS: BTC-EUR ETH-EUR
+      PAIRS: BTC-EUR ETH-EUR SOL-EUR XRP-EUR
     steps:
       - uses: actions/checkout@v4
       - name: Restore state
