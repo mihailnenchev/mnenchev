@@ -87,7 +87,7 @@ python3 -m revx_bot live --pair BTC-EUR --budget 200 --confirm-real-money
 
 **По график в GitHub:** `.github/workflows/live.yml`. Пусканията по график не правят нищо, докато променливата на
 репото `REVX_LIVE` не е `on` (Settings → Secrets and variables → Actions → Variables); `REVX_HALT=1` спира новите
-покупки. Бюджетът е по 50 EUR за BTC-EUR, ETH-EUR, SOL-EUR и XRP-EUR (четирите двойки с оборот над 1 млн. EUR на ден в Revolut X). Пета, рискова позиция: 25 EUR за HYPE-EUR, само по собствения ѝ тренд (без филтъра с биткойна) и без покупки преди 2 януари 2027 г. Ръчно пускане (Actions → Crypto live bot → Run workflow)
+покупки. Бюджетът е по 50 EUR за BTC-EUR, ETH-EUR, SOL-EUR и XRP-EUR (четирите двойки с оборот над 1 млн. EUR на ден в Revolut X). Пета, рискова позиция: 25 EUR за HYPE-EUR, само по собствения ѝ тренд (без филтъра с биткойна). Ръчно пускане (Actions → Crypto live bot → Run workflow)
 има три режима: `dry-run` (без поръчки), `real` (едно реално решение) и `test-trade` (купува BTC за 5 EUR и веднага
 го продава, за да се провери целият път на поръчката). Репото е публично, затова дневниците не съдържат суми, а
 състоянието се пази криптирано в клона `live-state`.

@@ -30,8 +30,8 @@ jobs:
     timeout-minutes: 10
     env:
       # pair:budget in EUR[:market filter, default 100; 0 = off[:no buys before this UTC date]]. The total is what the bot may use.
-      # HYPE is the high-risk slot: it follows its own trend only, and waits for the token unlock reported for 29 Dec to pass.
-      ACCOUNTS: "BTC-EUR:50 ETH-EUR:50 SOL-EUR:50 XRP-EUR:50 HYPE-EUR:25:0:2027-01-02"
+      # HYPE is the high-risk slot: it follows its own trend only.
+      ACCOUNTS: "BTC-EUR:50 ETH-EUR:50 SOL-EUR:50 XRP-EUR:50 HYPE-EUR:25:0"
       REVX_API_KEY: ${{ secrets.REVX_API_KEY }}
       REVX_PRIVATE_KEY: ${{ secrets.REVX_PRIVATE_KEY }}
       REVX_HALT: ${{ vars.REVX_HALT }}
