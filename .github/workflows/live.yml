@@ -1,0 +1,80 @@
+name: Crypto live bot
+
+# REAL MONEY. Scheduled runs do nothing unless the repository variable REVX_LIVE is set to "on"
+# (Settings -> Secrets and variables -> Actions -> Variables). Set REVX_HALT to 1 to stop new buys.
+# Logs leave out amounts and the state is stored encrypted, because this repository is public.
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "dry-run = no orders; real = one live decision; test-trade = buy 5 EUR of BTC and sell it back"
+        type: choice
+        default: dry-run
+        options: [dry-run, real, test-trade]
+
+permissions:
+  contents: write # keeps the encrypted state on the live-state branch
+
+concurrency:
+  group: crypto-live-bot
+  cancel-in-progress: false
+
+jobs:
+  live:
+    if: github.event_name == 'workflow_dispatch' || vars.REVX_LIVE == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ACCOUNTS: "BTC-EUR:100 ETH-EUR:100" # pair:budget in EUR; the total is what the bot may use
+      REVX_API_KEY: ${{ secrets.REVX_API_KEY }}
+      REVX_PRIVATE_KEY: ${{ secrets.REVX_PRIVATE_KEY }}
+      REVX_HALT: ${{ vars.REVX_HALT }}
+      MODE: ${{ github.event_name == 'schedule' && 'real' || inputs.mode }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore encrypted state
+        run: |
+          mkdir -p state enc
+          if git fetch -q origin live-state 2>/dev/null; then
+            git archive FETCH_HEAD | tar -x -C enc
+            for f in enc/*.enc; do
+              [ -e "$f" ] || continue
+              # A state that cannot be read must stop the run: starting fresh would forget an open position.
+              openssl enc -d -aes-256-cbc -pbkdf2 -pass env:REVX_API_KEY -in "$f" -out "state/$(basename "$f" .enc)"
+            done
+          fi
+          ls state | sed 's/^/restored: /'
+      - name: Test trade (5 EUR round trip)
+        if: env.MODE == 'test-trade'
+        run: python3 -m revx_bot live-test --pair BTC-EUR --amount 5 --confirm-real-money
+      - name: Trade
+        if: env.MODE != 'test-trade'
+        run: |
+          flag=""; [ "$MODE" = "real" ] && flag="--confirm-real-money"
+          status=0
+          for item in $ACCOUNTS; do
+            pair="${item%%:*}"; budget="${item##*:}"
+            python3 -m revx_bot live --pair "$pair" --budget "$budget" --interval 1440 --stop-loss 0.10 \
+              --state "state/$pair.json" --quiet $flag || status=1
+            sleep 3
+          done
+          exit $status
+      - name: Save encrypted state
+        if: always() && env.MODE == 'real'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rm -rf out && mkdir out
+          for f in state/*.json; do
+            [ -e "$f" ] || continue
+            openssl enc -aes-256-cbc -pbkdf2 -pass env:REVX_API_KEY -in "$f" -out "out/$(basename "$f").enc"
+          done
+          [ -n "$(ls out)" ] || exit 0
+          cd out
+          git init -q -b live-state
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Live bot state $(date -u +%FT%TZ)"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" live-state

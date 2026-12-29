@@ -228,21 +228,35 @@ def settle(acct, client, state_path, reason, polls=10, delay=2.0):
     return order
 
 
+class Line(str):
+    """A log line with a `public` variant that leaves out amounts, for logs anyone can read."""
+
+    def __new__(cls, text, public):
+        line = super().__new__(cls, text)
+        line.public = public
+        return line
+
+
 def step(acct, client, state_path, sig, bid, stop_loss, confirm=False, halted=False, today=None):
     """One live decision. Returns a log line. With confirm=False it only says what it would send."""
     today = today or dt.datetime.now(dt.UTC).date().isoformat()
     if acct.pending:
+        side = acct.pending["body"]["side"]
         if not confirm:
-            return f"DRY RUN: an order is pending from an earlier run ({acct.pending['body']['side']}); it would be re-checked"
+            return Line(f"DRY RUN: an order is pending from an earlier run ({side}); it would be re-checked",
+                        "dry run: a pending order would be re-checked")
         order = settle(acct, client, state_path, acct.pending.get("reason", "signal"))
-        return f"pending {order['side']} settled: {order['status']}"
+        return Line(f"pending {side} settled: {order['status']}", f"pending {side} order settled: {order['status']}")
     body, reason = plan(acct, sig, bid, stop_loss, client.balances(), today, halted)
     if body is None:
-        return f"signal {sig} -> hold ({reason})"
+        return Line(f"signal {sig} -> hold ({reason})", f"signal {sig} -> hold")
     size = body["order_configuration"]["market"]
     if not confirm:
-        return f"DRY RUN, nothing sent: would {body['side']} {acct.pair} {size} ({reason})"
+        return Line(f"DRY RUN, nothing sent: would {body['side']} {acct.pair} {size} ({reason})",
+                    f"dry run, nothing sent: would {body['side']} ({reason})")
     acct.pending = {"body": body, "reason": reason, "day": today}
     acct.save(state_path)  # written before sending, so a crash cannot lead to a second, different order
     order = settle(acct, client, state_path, reason)
-    return f"REAL ORDER {body['side']} {acct.pair} {size} ({reason}): {order['status']}, filled {order.get('filled_quantity')} for {order.get('filled_amount')}"
+    return Line(f"REAL ORDER {body['side']} {acct.pair} {size} ({reason}): {order['status']}, "
+                f"filled {order.get('filled_quantity')} for {order.get('filled_amount')}",
+                f"REAL ORDER {body['side']} ({reason}): {order['status']}")
