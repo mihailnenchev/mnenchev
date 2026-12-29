@@ -36,7 +36,9 @@ jobs:
           done
           python3 -m revx_bot paper-report state/*.json > report.md
           # Comparison only: the same trend rule, but all the money goes to the strongest coins. Virtual money.
-          python3 -m revx_bot strongest --pairs $PAIRS --variants 2:90 1:90 --state-dir state/strongest > strongest.md
+          python3 -m revx_bot strongest --pairs $PAIRS --variants 2:90 1:90 --state-dir state/strongest > /dev/null
+          # Wide scan: every EUR pair on the exchange; picks the strongest 3 among the 20 most traded. Prints all portfolios.
+          python3 -m revx_bot strongest --all-eur 20 --variants 3:90 --state-dir state/strongest > strongest.md
           { echo; cat strongest.md; } >> report.md
           cat report.md >> "$GITHUB_STEP_SUMMARY"
       - name: Save state

@@ -15,6 +15,12 @@ def targets(closes, market_closes, top, lookback, fast=20, slow=50, market_filte
     return sorted(strong, key=strong.get, reverse=True)[:top]
 
 
+def most_traded(candles, n, history, days=30):
+    """The n pairs with the highest average daily turnover over the last `days` closed candles and enough history."""
+    turnover = {p: sum(c["volume"] * c["close"] for c in cs[-days:]) / days for p, cs in candles.items() if len(cs) > history}
+    return sorted((p for p in turnover if turnover[p] > 0), key=turnover.get, reverse=True)[:n]
+
+
 @dataclass
 class Portfolio:
     top: int = 2
@@ -30,6 +36,7 @@ class Portfolio:
     last_check: str = ""
     last_prices: dict = field(default_factory=dict)
     last_targets: list = field(default_factory=list)
+    label: str = ""
 
     def equity(self, prices):
         return self.cash + sum(q * prices[p] for p, q in self.qty.items())
@@ -83,12 +90,13 @@ def report(portfolios):
     out = ["### Сравнение: „само най-силните монети“", "",
            "Виртуални портфейли със същото правило за тренд, но парите отиват само в най-силните монети "
            "(по ръст за последните N дни). Повече риск: в тестовете спадовете бяха около 40–55%.", "",
+           "„Държане на всички“ е равни дялове от всички монети, които портфейлът е следил при старта.", "",
            "| Портфейл | Стойност | Резултат | Държане на всички | Държи сега | Сделки | Старт |", "|---|---|---|---|---|---|---|"]
     trades = []
     for f in portfolios:
         if not f.started:
             continue
-        name = f"Най-силните {f.top} ({f.lookback} дни)" if f.top > 1 else f"Най-силната 1 ({f.lookback} дни)"
+        name = f.label or (f"Най-силните {f.top} ({f.lookback} дни)" if f.top > 1 else f"Най-силната 1 ({f.lookback} дни)")
         eq = f.equity(f.last_prices)
         held = ", ".join(f"{p} (вход {f.entry[p]:.6g})" for p in f.qty) or "в кеш"
         out.append(f"| {name} | {eq:.2f} EUR | {eq / f.start_cash - 1:+.2%} | {f.hold_return():+.2%} | {held} | {len(f.trades)} | {f.started[:10]} |")
