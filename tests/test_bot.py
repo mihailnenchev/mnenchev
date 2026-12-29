@@ -182,5 +182,137 @@ class Tests(unittest.TestCase):
         self.assertIn("Още няма сделки.", paper_report([PaperAccount()], "now"))
 
 
+class FakeClient:
+    """Stands in for the exchange: fills every market order completely at `price`."""
+
+    def __init__(self, available, price=100.0, status="filled"):
+        self.available, self.price, self.status, self.sent = available, price, status, []
+
+    def balances(self):
+        return dict(self.available)
+
+    def place(self, body):
+        if body not in self.sent:
+            self.sent.append(body)
+        return {"venue_order_id": "v-" + body["client_order_id"], "client_order_id": body["client_order_id"], "state": "new"}
+
+    def order(self, venue_order_id):
+        body = next(b for b in self.sent if venue_order_id.endswith(b["client_order_id"]))
+        size = body["order_configuration"]["market"]
+        amount = float(size["quote_size"]) if "quote_size" in size else float(size["base_size"]) * self.price
+        return {"status": self.status, "side": body["side"], "filled_quantity": str(amount / self.price),
+                "filled_amount": str(amount), "average_fill_price": str(self.price), "total_fee": "0.10", "fee_currency": "EUR"}
+
+
+class LiveTest(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.path = self.dir.name + "/live.json"
+
+    def test_signature_verifies_with_openssl(self):
+        import base64, json, shutil, subprocess
+        from revx_bot.live import sign, signing_message
+        if not shutil.which("openssl"):
+            self.skipTest("openssl not installed")
+        d = self.dir.name
+        subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", d + "/k.pem"], check=True, capture_output=True)
+        subprocess.run(["openssl", "pkey", "-in", d + "/k.pem", "-pubout", "-out", d + "/p.pem"], check=True, capture_output=True)
+        msg = signing_message("1700000000000", "POST", "/api/1.0/orders", "", '{"a":1}')
+        self.assertEqual(msg, '1700000000000POST/api/1.0/orders{"a":1}')
+        # the example message from Revolut's "Authenticate requests" guide
+        body = {"client_order_id": "3b364427-1f4f-4f66-9935-86b6fb115d26", "symbol": "BTC-USD", "side": "buy",
+                "order_configuration": {"limit": {"base_size": "0.1", "price": "90000.1"}}}
+        self.assertEqual(
+            signing_message("1765360896219", "POST", "/api/1.0/orders", "", json.dumps(body, separators=(",", ":"))),
+            '1765360896219POST/api/1.0/orders{"client_order_id":"3b364427-1f4f-4f66-9935-86b6fb115d26","symbol":"BTC-USD",'
+            '"side":"buy","order_configuration":{"limit":{"base_size":"0.1","price":"90000.1"}}}')
+        self.assertEqual(signing_message("1", "GET", "/api/1.0/orders/active", "limit=10"), "1GET/api/1.0/orders/activelimit=10")
+        with open(d + "/m", "w") as f:
+            f.write(msg)
+        with open(d + "/k.pem") as f:
+            key = f.read()
+        with open(d + "/s", "wb") as f:
+            f.write(base64.b64decode(sign(msg, key)))
+        ok = subprocess.run(["openssl", "pkeyutl", "-verify", "-pubin", "-inkey", d + "/p.pem", "-rawin", "-in", d + "/m",
+                             "-sigfile", d + "/s"], capture_output=True)
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+
+    def test_client_sends_signed_headers_and_hides_nothing_in_url(self):
+        import io, json
+        from revx_bot.live import Client
+        seen = []
+
+        class Resp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def opener(req, timeout):
+            seen.append(req)
+            return Resp(json.dumps({"data": {"venue_order_id": "v", "state": "new"}}).encode())
+
+        c = Client("KEY", "PEM", signer=lambda m, k: "SIG:" + m, opener=opener)
+        c.place({"x": 1})
+        r = seen[0]
+        self.assertEqual((r.get_method(), r.full_url, r.data), ("POST", "https://revx.revolut.com/api/1.0/orders", b'{"x":1}'))
+        self.assertEqual(r.get_header("X-revx-api-key"), "KEY")
+        self.assertEqual(r.get_header("X-revx-signature"), "SIG:" + r.get_header("X-revx-timestamp") + 'POST/api/1.0/orders{"x":1}')
+
+    def test_dry_run_sends_nothing_and_changes_nothing(self):
+        from revx_bot.live import LiveAccount, step
+        acct, client = LiveAccount.load(self.path, "BTC-EUR", 200), FakeClient({"EUR": 5000})
+        line = step(acct, client, self.path, "buy", 100.0, 0.1)
+        self.assertIn("DRY RUN", line)
+        self.assertIn("'quote_size': '200.00'", line)
+        self.assertEqual((client.sent, acct.cash, acct.qty), ([], 200, 0))
+
+    def test_budget_caps_the_buy_and_one_buy_per_day(self):
+        from revx_bot.live import LiveAccount, LiveError, step
+        with self.assertRaises(LiveError):
+            LiveAccount.load(self.path, "BTC-EUR", 201)
+        acct, client = LiveAccount.load(self.path, "BTC-EUR", 200), FakeClient({"EUR": 5000, "BTC": 0})
+        self.assertIn("REAL ORDER buy", step(acct, client, self.path, "buy", 100.0, 0.1, confirm=True, today="2026-01-01"))
+        self.assertEqual(client.sent[0]["order_configuration"], {"market": {"quote_size": "200.00"}})
+        self.assertEqual((acct.cash, acct.qty, acct.entry_price, acct.pending), (0.0, 2.0, 100.0, {}))
+        self.assertEqual(LiveAccount.load(self.path, "BTC-EUR", 200).qty, 2.0)  # state survives a restart
+        client.available["BTC"] = 1.5  # the exchange holds less than we think: sell only that
+        self.assertIn("REAL ORDER sell", step(acct, client, self.path, "sell", 100.0, 0.1, confirm=True, today="2026-01-01"))
+        self.assertEqual(client.sent[1]["order_configuration"], {"market": {"base_size": "1.50000000"}})
+        self.assertAlmostEqual(acct.cash, 149.90)
+        acct.qty = 0.0
+        self.assertIn("already bought today", step(acct, client, self.path, "buy", 100.0, 0.1, confirm=True, today="2026-01-01"))
+        self.assertEqual(len(client.sent), 2)
+
+    def test_kill_switch_blocks_buys_but_not_the_stop_loss(self):
+        from revx_bot.live import LiveAccount, step
+        acct, client = LiveAccount.load(self.path, "ETH-EUR", 50), FakeClient({"EUR": 20, "ETH": 1})
+        self.assertIn("kill switch", step(acct, client, self.path, "buy", 100.0, 0.1, confirm=True, halted=True))
+        self.assertEqual(client.sent, [])
+        acct.qty, acct.entry_price = 0.2, 100.0
+        self.assertIn("stop-loss", step(acct, client, self.path, None, 89.0, 0.1, confirm=True, halted=True))
+        self.assertEqual(client.sent[0]["side"], "sell")
+
+    def test_small_balance_and_pending_order_replay(self):
+        from revx_bot.live import LiveAccount, LiveError, step
+        acct, client = LiveAccount.load(self.path, "BTC-EUR", 200), FakeClient({"EUR": 0.5})
+        self.assertIn("only 0.50 EUR usable", step(acct, client, self.path, "buy", 100.0, 0.1, confirm=True))
+        client = FakeClient({"EUR": 30}, status="new")  # order never reaches a final state
+        import revx_bot.live as live
+        real_sleep, live.time.sleep = live.time.sleep, lambda s: None
+        self.addCleanup(setattr, live.time, "sleep", real_sleep)
+        with self.assertRaises(LiveError):
+            step(acct, client, self.path, "buy", 100.0, 0.1, confirm=True, today="2026-01-02")
+        again = LiveAccount.load(self.path, "BTC-EUR", 200)
+        self.assertEqual(again.pending["body"], client.sent[0])
+        client.status = "filled"
+        self.assertIn("settled: filled", step(again, client, self.path, None, 100.0, 0.1, confirm=True))
+        self.assertEqual(len(client.sent), 1)  # the same order was re-sent, not a new one
+        self.assertEqual((again.qty, again.last_buy_day, again.pending), (0.3, "2026-01-02", {}))
+
+
 if __name__ == "__main__":
     unittest.main()

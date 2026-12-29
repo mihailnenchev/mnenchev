@@ -1,0 +1,21 @@
+name: Revolut X key check
+
+# Manual only. Makes one signed, read-only request to prove the API key and signature work.
+# It places no orders and prints no balances, because this repository's logs are public.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Signed read-only request
+        env:
+          REVX_API_KEY: ${{ secrets.REVX_API_KEY }}
+          REVX_PRIVATE_KEY: ${{ secrets.REVX_PRIVATE_KEY }}
+        run: python3 -m revx_bot live-check --quiet

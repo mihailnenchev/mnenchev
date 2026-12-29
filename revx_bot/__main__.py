@@ -94,6 +94,26 @@ def cmd_paper_report(a):
     print(paper_report(accounts, dt.datetime.now(dt.UTC).strftime("%Y-%m-%d %H:%M UTC")))
 
 
+def cmd_live_check(a):
+    """Read-only: proves the API key and the request signing work. Sends no orders."""
+    from .live import Client
+    client = Client.from_env()
+    held = {k: v for k, v in client.balances().items() if v}
+    print("Signed request accepted." + ("" if a.quiet else f" Available balances: {held or 'none'}"))
+
+
+def cmd_live(a):
+    from .live import Client, LiveAccount, step as live_step
+    acct = LiveAccount.load(a.state, a.pair, a.budget)
+    closes = [c["close"] for c in fetch_candles(a.pair, a.interval)[:-1]]
+    bid, _ = fetch_best_bid_ask(a.pair)
+    halted = os.environ.get("REVX_HALT", "") not in ("", "0") or os.path.exists(a.state + ".halt")
+    print(f"LIVE {a.pair} budget {acct.budget:.2f} EUR, cash {acct.cash:.2f}, qty {acct.qty:.8f}, "
+          f"{'REAL ORDERS' if a.confirm_real_money else 'dry run'}{', HALTED' if halted else ''}")
+    print(live_step(acct, Client.from_env(), a.state, signal(closes, a.fast, a.slow), bid, a.stop_loss,
+                    confirm=a.confirm_real_money, halted=halted))
+
+
 def cmd_signals(a):
     print(f"Daily signals, SMA {a.fast}/{a.slow}, closed bars only. Backtest: fee {a.fee:.2%}, slippage {a.slippage:.2%}")
     print(f"{'symbol':<8}{'last bar':<12}{'close':>10} {'cur':<4}{'trend':<6}{'bars':>5}  {'ACTION':<9}{'strategy':>10}{'buy&hold':>10}{'max DD':>9}")
@@ -195,6 +215,19 @@ def main():
     s = sub.add_parser("paper-report", help="status of paper-trading state files as Markdown")
     s.set_defaults(fn=cmd_paper_report)
     s.add_argument("states", nargs="+")
+    s = sub.add_parser("live-check", help="read-only test of the Revolut X API key (no orders)")
+    s.set_defaults(fn=cmd_live_check)
+    s.add_argument("--quiet", action="store_true", help="do not print balances (for public logs)")
+    s = sub.add_parser("live", help="one real-money decision on Revolut X; a dry run unless --confirm-real-money")
+    s.set_defaults(fn=cmd_live)
+    s.add_argument("--pair", default="BTC-EUR")
+    s.add_argument("--interval", type=int, default=1440, choices=INTERVALS)
+    s.add_argument("--fast", type=int, default=20)
+    s.add_argument("--slow", type=int, default=50)
+    s.add_argument("--budget", type=float, default=200.0, help="EUR this bot may use (hard cap 200)")
+    s.add_argument("--stop-loss", type=float, default=0.10)
+    s.add_argument("--state", default="live_state.json")
+    s.add_argument("--confirm-real-money", action="store_true", help="actually send orders")
     s = sub.add_parser("signals", help="daily stock signals to execute by hand")
     s.set_defaults(fn=cmd_signals)
     s.add_argument("symbols", nargs="+", help="Yahoo Finance tickers, e.g. AAPL MSFT")
@@ -236,7 +269,11 @@ def main():
     a = p.parse_args()
     if getattr(a, "fast", 0) >= getattr(a, "slow", 1):
         p.error("--fast must be smaller than --slow")
-    a.fn(a)
+    from .live import LiveError
+    try:
+        a.fn(a)
+    except LiveError as e:
+        raise SystemExit(f"live trading error: {e}")
 
 
 if __name__ == "__main__":
