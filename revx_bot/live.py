@@ -153,6 +153,7 @@ class LiveAccount:
     last_check: str = ""
     last_price: float = 0.0
     last_signal: str = ""
+    stopped_out: bool = False  # sold by the stop-loss: no new buy until the trend has turned down and up again
 
     def mark(self, now, price, sig):
         """Remember what this run saw, for the public report."""
@@ -199,6 +200,8 @@ def plan(acct, sig, bid, stop_loss, available, today, halted=False):
     if sig == "buy" and acct.qty <= 0:
         if halted:
             return None, "buy signal ignored: kill switch is on"
+        if acct.stopped_out:
+            return None, "buy signal ignored: waiting for a fresh signal after the stop-loss"
         if acct.last_buy_day == today:
             return None, "buy signal ignored: already bought today"
         # cash starts as the budget and then only changes by this bot's own fills, so profits are reinvested
@@ -243,6 +246,7 @@ def settle(acct, client, state_path, reason, polls=10, delay=2.0):
             if acct.qty * price < MIN_ORDER_EUR:  # dust too small to sell: the position is closed
                 acct.qty = 0.0
             acct.entry_price = acct.entry_price if acct.qty > 0 else 0.0
+            acct.stopped_out = reason == "stop-loss" and acct.qty <= 0
         acct.trades.append({"when": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"), "side": body["side"], "price": price,
                             "qty": qty, "amount": amount, "fee": fee, "fee_currency": fee_ccy,
                             "reason": reason, "order": placed["venue_order_id"], "status": order["status"]})
@@ -270,6 +274,10 @@ def step(acct, client, state_path, sig, bid, stop_loss, confirm=False, halted=Fa
                         "dry run: a pending order would be re-checked")
         order = settle(acct, client, state_path, acct.pending.get("reason", "signal"))
         return Line(f"pending {side} settled: {order['status']}", f"pending {side} order settled: {order['status']}")
+    if acct.stopped_out and sig == "sell":  # the old signal has ended, so the next buy signal is a fresh one
+        acct.stopped_out = False
+        if confirm:
+            acct.save(state_path)
     body, reason = plan(acct, sig, bid, stop_loss, client.balances(), today, halted)
     if body is None:
         return Line(f"signal {sig} -> hold ({reason})", f"signal {sig} -> hold")
