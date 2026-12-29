@@ -108,10 +108,39 @@ def cmd_live(a):
     closes = [c["close"] for c in fetch_candles(a.pair, a.interval)[:-1]]
     bid, _ = fetch_best_bid_ask(a.pair)
     halted = os.environ.get("REVX_HALT", "") not in ("", "0") or os.path.exists(a.state + ".halt")
-    print(f"LIVE {a.pair} budget {acct.budget:.2f} EUR, cash {acct.cash:.2f}, qty {acct.qty:.8f}, "
-          f"{'REAL ORDERS' if a.confirm_real_money else 'dry run'}{', HALTED' if halted else ''}")
-    print(live_step(acct, Client.from_env(), a.state, signal(closes, a.fast, a.slow), bid, a.stop_loss,
-                    confirm=a.confirm_real_money, halted=halted))
+    mode = f"{'REAL ORDERS' if a.confirm_real_money else 'dry run'}{', HALTED' if halted else ''}"
+    print(f"LIVE {a.pair} {mode}" if a.quiet else
+          f"LIVE {a.pair} budget {acct.budget:.2f} EUR, cash {acct.cash:.2f}, qty {acct.qty:.8f}, {mode}")
+    line = live_step(acct, Client.from_env(), a.state, signal(closes, a.fast, a.slow), bid, a.stop_loss,
+                     confirm=a.confirm_real_money, halted=halted)
+    print(line.public if a.quiet else line)
+
+
+def cmd_live_test(a):
+    """Buy a few euros of the pair and sell it straight back: proves the whole order path with real money."""
+    import tempfile
+    from .live import Client, LiveAccount, step as live_step
+    if not 1 <= a.amount <= 10:
+        raise SystemExit("--amount must be between 1 and 10 EUR")
+    client = Client.from_env()
+    bid, _ = fetch_best_bid_ask(a.pair)
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "test.json")
+        acct = LiveAccount.load(path, a.pair, a.amount)
+        print(live_step(acct, client, path, "buy", bid, 0.0, confirm=a.confirm_real_money))
+        if not a.confirm_real_money:
+            return
+        if acct.qty <= 0:
+            raise SystemExit("the buy did not fill; nothing to sell")
+        time.sleep(3)
+        try:
+            print(live_step(acct, client, path, "sell", bid, 0.0, confirm=True))
+        finally:
+            for t in acct.trades:
+                print(f"  {t['side']}: {t['qty']} at {t['price']} = {t['amount']} EUR, fee {t['fee']} {t['fee_currency']}, {t['status']}")
+            if acct.qty > 0:
+                print(f"  WARNING: {acct.qty:.8f} {a.pair.split('-')[0]} from this test is still unsold")
+        print(f"Round trip cost: {a.amount - acct.cash:.4f} EUR of {a.amount:.2f}")
 
 
 def cmd_signals(a):
@@ -227,6 +256,12 @@ def main():
     s.add_argument("--budget", type=float, default=200.0, help="EUR this bot may use (hard cap 200)")
     s.add_argument("--stop-loss", type=float, default=0.10)
     s.add_argument("--state", default="live_state.json")
+    s.add_argument("--confirm-real-money", action="store_true", help="actually send orders")
+    s.add_argument("--quiet", action="store_true", help="leave amounts out of the output (for public logs)")
+    s = sub.add_parser("live-test", help="tiny real round trip (buy, then sell) to prove the order path")
+    s.set_defaults(fn=cmd_live_test)
+    s.add_argument("--pair", default="BTC-EUR")
+    s.add_argument("--amount", type=float, default=5.0, help="EUR to buy and sell back (1-10)")
     s.add_argument("--confirm-real-money", action="store_true", help="actually send orders")
     s = sub.add_parser("signals", help="daily stock signals to execute by hand")
     s.set_defaults(fn=cmd_signals)

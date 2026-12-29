@@ -287,6 +287,7 @@ class LiveTest(unittest.TestCase):
         line = step(acct, client, self.path, "buy", 100.0, 0.1)
         self.assertIn("DRY RUN", line)
         self.assertIn("'quote_size': '200.00'", line)
+        self.assertNotIn("200", line.public)  # the public variant of a line never shows amounts
         self.assertEqual((client.sent, acct.cash, acct.qty), ([], 200, 0))
 
     def test_budget_caps_the_buy_and_one_buy_per_day(self):
@@ -294,7 +295,9 @@ class LiveTest(unittest.TestCase):
         with self.assertRaises(LiveError):
             LiveAccount.load(self.path, "BTC-EUR", 201)
         acct, client = LiveAccount.load(self.path, "BTC-EUR", 200), FakeClient({"EUR": 5000, "BTC": 0})
-        self.assertIn("REAL ORDER buy", step(acct, client, self.path, "buy", 100.0, 0.1, confirm=True, today="2026-01-01"))
+        line = step(acct, client, self.path, "buy", 100.0, 0.1, confirm=True, today="2026-01-01")
+        self.assertIn("REAL ORDER buy", line)
+        self.assertEqual(line.public, "REAL ORDER buy (signal): filled")
         self.assertEqual(client.sent[0]["order_configuration"], {"market": {"quote_size": "200.00"}})
         self.assertEqual((acct.cash, acct.qty, acct.entry_price, acct.pending), (0.0, 2.0, 100.0, {}))
         self.assertEqual(LiveAccount.load(self.path, "BTC-EUR", 200).qty, 2.0)  # state survives a restart

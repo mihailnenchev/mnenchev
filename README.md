@@ -55,6 +55,13 @@ python3 -m revx_bot live --pair BTC-EUR --budget 200 --confirm-real-money
 (продажбите и stop-loss остават разрешени); поръчката се записва преди изпращане и при срив се повтаря същата,
 а не нова.
 
+**По график в GitHub:** `.github/workflows/live.yml`. Пусканията по график не правят нищо, докато променливата на
+репото `REVX_LIVE` не е `on` (Settings → Secrets and variables → Actions → Variables); `REVX_HALT=1` спира новите
+покупки. Бюджетът е 100 EUR за BTC-EUR и 100 EUR за ETH-EUR. Ръчно пускане (Actions → Crypto live bot → Run workflow)
+има три режима: `dry-run` (без поръчки), `real` (едно реално решение) и `test-trade` (купува BTC за 5 EUR и веднага
+го продава, за да се провери целият път на поръчката). Репото е публично, затова дневниците не съдържат суми, а
+състоянието се пази криптирано в клона `live-state`.
+
 Форматът на заявките и на подписа е по официалната документация на Revolut X (OpenAPI спецификацията и
 ръководството „Authenticate requests“). С истински ключ още не е правена нито една заявка: започни с `live-check`.
 
