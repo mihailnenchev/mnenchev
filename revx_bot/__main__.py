@@ -118,6 +118,26 @@ def cmd_paper_report(a):
     print(paper_report(accounts, dt.datetime.now(dt.UTC).strftime("%Y-%m-%d %H:%M UTC")))
 
 
+def cmd_strongest(a):
+    """One check of the "strongest coins" paper portfolios; prints their Markdown report."""
+    from .strongest import Portfolio, report, targets
+    closes, bids, asks = {}, {}, {}
+    for pair in a.pairs:
+        closes[pair] = [c["close"] for c in fetch_candles(pair, a.interval)[:-1]]
+        bids[pair], asks[pair] = fetch_best_bid_ask(pair)
+        time.sleep(1)
+    market = closes[MARKET] if MARKET in closes else [c["close"] for c in fetch_candles(MARKET, a.interval)[:-1]]
+    now, done = dt.datetime.now(dt.UTC).isoformat(timespec="seconds"), []
+    for variant in a.variants:
+        top, lookback = (int(x) for x in variant.split(":"))
+        path = os.path.join(a.state_dir, f"top{top}-{lookback}.json")
+        f = Portfolio.load(path, top=top, lookback=lookback, cash=a.cash, fee_rate=a.fee)
+        f.step(targets(closes, market, top, lookback, a.fast, a.slow, a.market_filter), bids, asks, now)
+        f.save(path)
+        done.append(f)
+    print(report(done))
+
+
 def cmd_live_check(a):
     """Read-only: proves the API key and the request signing work. Sends no orders."""
     from .live import Client
@@ -309,6 +329,17 @@ def main():
     s = sub.add_parser("paper-report", help="status of paper-trading state files as Markdown")
     s.set_defaults(fn=cmd_paper_report)
     s.add_argument("states", nargs="+")
+    s = sub.add_parser("strongest", help="paper portfolios that hold only the strongest coins (virtual money)")
+    s.set_defaults(fn=cmd_strongest)
+    s.add_argument("--pairs", nargs="+", required=True)
+    s.add_argument("--variants", nargs="+", default=["2:90"], help="TOP:LOOKBACK, e.g. 2:90 = strongest 2 by 90-candle gain")
+    s.add_argument("--state-dir", default="state/strongest")
+    s.add_argument("--interval", type=int, default=1440, choices=INTERVALS)
+    s.add_argument("--fast", type=int, default=20)
+    s.add_argument("--slow", type=int, default=50)
+    s.add_argument("--market-filter", type=int, default=100)
+    s.add_argument("--cash", type=float, default=1000.0)
+    s.add_argument("--fee", type=float, default=0.0009)
     s = sub.add_parser("live-check", help="read-only test of the Revolut X API key (no orders)")
     s.set_defaults(fn=cmd_live_check)
     s.add_argument("--quiet", action="store_true", help="do not print balances (for public logs)")
