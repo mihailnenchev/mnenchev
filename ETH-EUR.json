@@ -1,0 +1,14 @@
+{
+ "cash": 1000.0,
+ "qty": 0.0,
+ "entry_price": 0.0,
+ "fee_rate": 0.0009,
+ "trades": [],
+ "pair": "ETH-EUR",
+ "started": "2026-12-29T09:24:50+00:00",
+ "start_price": 1461.44,
+ "start_cash": 1000.0,
+ "last_check": "2027-01-02T12:35:23+00:00",
+ "last_price": 1450.02,
+ "last_signal": "sell"
+}

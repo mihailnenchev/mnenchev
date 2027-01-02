@@ -1,0 +1,26 @@
+{
+ "top": 1,
+ "lookback": 90,
+ "cash": 1000.0,
+ "fee_rate": 0.0009,
+ "qty": {},
+ "entry": {},
+ "trades": [],
+ "started": "2026-12-29T11:11:34+00:00",
+ "start_cash": 1000.0,
+ "start_prices": {
+  "BTC-EUR": 45142.92,
+  "ETH-EUR": 1447.55,
+  "SOL-EUR": 55.575,
+  "XRP-EUR": 0.7059
+ },
+ "last_check": "2027-01-02T12:35:40+00:00",
+ "last_prices": {
+  "BTC-EUR": 44910.41,
+  "ETH-EUR": 1470.09,
+  "SOL-EUR": 55.56,
+  "XRP-EUR": 0.6918
+ },
+ "last_targets": [],
+ "label": ""
+}
